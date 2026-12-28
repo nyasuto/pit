@@ -49,7 +49,7 @@ func (cmd *CommitTreeCmd) Run() error {
 			return fmt.Errorf("parent: %w", err)
 		}
 		if slices.Contains(parents, h) {
-			fmt.Fprintf(os.Stderr, "duplicate parent %s ignored\n", h)
+			fmt.Fprintf(os.Stderr, "%s: duplicate parent %s ignored\n", os.Args[0], h)
 			continue
 		}
 		parents = append(parents, h)

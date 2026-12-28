@@ -13,8 +13,18 @@ const (
 	ObjectTypeBlob   ObjectType = "blob"
 	ObjectTypeTree   ObjectType = "tree"
 	ObjectTypeCommit ObjectType = "commit"
-	ObjectTypeTag    ObjectType = "tag" // 注釈付きタグ（読み取りだけ）
+	ObjectTypeTag    ObjectType = "tag" // 注釈付きタグ（作るコマンドはまだない）
 )
+
+// known は、git にある4つの種類のどれかなら true を返す。
+func (t ObjectType) known() bool {
+	switch t {
+	case ObjectTypeBlob, ObjectTypeTree, ObjectTypeCommit, ObjectTypeTag:
+		return true
+	default:
+		return false
+	}
+}
 
 type ObjectMode uint32
 

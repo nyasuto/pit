@@ -1,6 +1,7 @@
 package objects
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -80,7 +81,7 @@ func Test_ParseCommit_Errors(t *testing.T) {
 		content string
 	}{
 		{"空", ""},
-		{"メッセージの前の空行がない", tree + author + commit},
+		{"ヘッダーの途中で切れている", tree + author + strings.TrimSuffix(commit, "\n")},
 		{"treeがない", author + commit + "\nm\n"},
 		{"treeのハッシュが短い", "tree 4b825d\n" + author + commit + "\nm\n"},
 		{"authorがない", tree + commit + "\nm\n"},

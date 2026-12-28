@@ -36,17 +36,24 @@ func (s *Store) path(h hash.SHA1) string {
 // git の cat-file と同じく、壊れた内容も調べられるようにするためのもの。
 // 内容を信用して使うところでは ReadVerified を使う。
 func (s *Store) ReadUnverified(h hash.SHA1) (object, error) {
-	return readFile(s.path(h))
+	obj, err := readFile(s.path(h))
+	if errors.Is(err, fs.ErrNotExist) {
+		if err := s.checkPacks(); err != nil {
+			return object{}, fmt.Errorf("object %s is not found: %w", h, err)
+		}
+		return object{}, fmt.Errorf("object %s does not exist", h)
+	}
+	if err != nil {
+		return object{}, fmt.Errorf("object %s cannot be read: %w", h, err)
+	}
+	return obj, nil
 }
 
 // ReadVerified は h のオブジェクトを読み、内容のハッシュが h と合うことも確かめる。
 func (s *Store) ReadVerified(h hash.SHA1) (object, error) {
 	obj, err := s.ReadUnverified(h)
-	if errors.Is(err, fs.ErrNotExist) {
-		return object{}, fmt.Errorf("object %s does not exist", h)
-	}
 	if err != nil {
-		return object{}, fmt.Errorf("object %s cannot be read: %w", h, err)
+		return object{}, err
 	}
 	if obj.Hash != h {
 		return object{}, fmt.Errorf("object %s is broken: content hashes to %s", h, obj.Hash)
@@ -98,7 +105,7 @@ func (s *Store) FindByPrefix(prefix string) ([]hash.SHA1, error) {
 
 // Write は o を保存する。エラーなく返れば、o は読み出せる状態でディスクにある。
 func (s *Store) Write(o object) error {
-	if o.Type != ObjectTypeBlob && o.Type != ObjectTypeTree && o.Type != ObjectTypeCommit {
+	if !o.Type.known() {
 		return fmt.Errorf("unsupported object type: %s", o.Type)
 	}
 	// 名前が内容のハッシュなので、正しく読めるものがあれば書く必要がない。
@@ -147,7 +154,27 @@ func (s *Store) intact(h hash.SHA1) (bool, error) {
 // ErrPackUnsupported は、読めない形式（packfile）で保存されたオブジェクトがあることを表す。
 var ErrPackUnsupported = errors.New("packfiles are not supported")
 
-// List は保存されている全オブジェクトのハッシュを、小さい順に返す。
+// checkPacks は、packfile があれば ErrPackUnsupported を返す。
+func (s *Store) checkPacks() error {
+	dir := filepath.Join(s.dir, "pack")
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		// ほかに、索引（.idx など）や、git が中断したときの一時ファイルが置かれる
+		if filepath.Ext(entry.Name()) == ".pack" {
+			return fmt.Errorf("%w: %s", ErrPackUnsupported, filepath.Join(dir, entry.Name()))
+		}
+	}
+	return nil
+}
+
+// List は、1つずつのファイルで保存されている全オブジェクトのハッシュを、小さい順に返す。
+// packfile があるときは、結果と一緒に ErrPackUnsupported も返す。
 // unknown には、オブジェクトの名前になっていないファイルのパスが入る。
 func (s *Store) List() (hashes []hash.SHA1, unknown []string, err error) {
 	dirs, err := os.ReadDir(s.dir)
@@ -157,17 +184,7 @@ func (s *Store) List() (hashes []hash.SHA1, unknown []string, err error) {
 	for _, dir := range dirs {
 		dirPath := filepath.Join(s.dir, dir.Name())
 		// git が .pit を操作すると、info と pack を作ることがある
-		if dir.Name() == "info" {
-			continue
-		}
-		if dir.Name() == "pack" {
-			packs, err := os.ReadDir(dirPath)
-			if err != nil {
-				return nil, nil, err
-			}
-			if len(packs) > 0 {
-				return nil, nil, fmt.Errorf("%w: %s", ErrPackUnsupported, dirPath)
-			}
+		if dir.Name() == "info" || dir.Name() == "pack" {
 			continue
 		}
 		if !dir.IsDir() || len(dir.Name()) != 2 {
@@ -192,7 +209,7 @@ func (s *Store) List() (hashes []hash.SHA1, unknown []string, err error) {
 			hashes = append(hashes, h)
 		}
 	}
-	return hashes, unknown, nil
+	return hashes, unknown, s.checkPacks()
 }
 
 func readFile(path string) (object, error) {

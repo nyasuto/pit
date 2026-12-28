@@ -75,7 +75,7 @@ func Test_RevParse_MissingRef(t *testing.T) {
 }
 
 func Test_CommitTree_Errors(t *testing.T) {
-	r, _, _ := twoCommitRepo(t)
+	r, first, _ := twoCommitRepo(t)
 	tree := r.ok("write-tree")
 	blob := r.ok("hash-object", "-w", "docs/1.md")
 	missing := strings.Repeat("0", 39) + "1"
@@ -88,6 +88,8 @@ func Test_CommitTree_Errors(t *testing.T) {
 		{"treeでなくblob", []string{blob, "-m", "m"}},
 		{"親が存在しない", []string{tree, "-p", missing, "-m", "m"}},
 		{"親がコミットでない", []string{tree, "-p", tree, "-m", "m"}},
+		{"2つ目の親が存在しない", []string{tree, "-p", first, "-p", missing, "-m", "m"}},
+		{"2つ目の親がコミットでない", []string{tree, "-p", first, "-p", tree, "-m", "m"}},
 		{"親が空", []string{tree, "-p", "", "-m", "m"}},
 		{"題名がない", []string{tree}},
 		{"題名が空", []string{tree, "-m", ""}},

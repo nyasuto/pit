@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -16,9 +17,10 @@ func (cmd *FsckCmd) Run() error {
 	if err != nil {
 		return err
 	}
+	// 調べられないものがあっても、見つかった問題は出力する
 	problems, err := fsck.Check(r)
 	if err != nil {
-		return fmt.Errorf("failed to check repository: %w", err)
+		err = fmt.Errorf("repository is not fully checked: %w", err)
 	}
 	// 1行に1件を保つため、理由に混ざった改行やタブは空白にする
 	clean := strings.NewReplacer("\t", " ", "\n", " ", "\r", " ")
@@ -28,7 +30,7 @@ func (cmd *FsckCmd) Run() error {
 		}
 	}
 	if len(problems) > 0 {
-		return fmt.Errorf("fsck found %d problem(s)", len(problems))
+		err = errors.Join(err, fmt.Errorf("fsck found %d problem(s)", len(problems)))
 	}
-	return nil
+	return err
 }

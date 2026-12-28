@@ -10,8 +10,9 @@ import (
 
 // ParseTagTarget は、ヘッダーを除いた注釈付きタグの中身から、指す先を読み取る。
 func ParseTagTarget(content []byte) (target hash.SHA1, targetType ObjectType, err error) {
-	lines := strings.SplitN(string(content), "\n", 3)
-	if len(lines) < 3 {
+	// object、type、tag の順に並ぶ。そのあとの tagger は、古いタグにはないことがある
+	lines := strings.SplitN(string(content), "\n", 4)
+	if len(lines) < 4 {
 		return hash.SHA1{}, "", errors.New("invalid tag: header is cut off")
 	}
 	object, ok := strings.CutPrefix(lines[0], "object ")
@@ -25,5 +26,12 @@ func ParseTagTarget(content []byte) (target hash.SHA1, targetType ObjectType, er
 	if !ok {
 		return hash.SHA1{}, "", errors.New("invalid tag: no type")
 	}
-	return target, ObjectType(typeName), nil
+	targetType = ObjectType(typeName)
+	if !targetType.known() {
+		return hash.SHA1{}, "", fmt.Errorf("invalid tag: type %q", typeName)
+	}
+	if !strings.HasPrefix(lines[2], "tag ") {
+		return hash.SHA1{}, "", errors.New("invalid tag: no tag name")
+	}
+	return target, targetType, nil
 }

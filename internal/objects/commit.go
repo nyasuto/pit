@@ -11,7 +11,11 @@ import (
 	"github.com/nyasuto/pit/pkg/hash"
 )
 
-// Commit は1つのコミット。ParseCommit で読んで Serialize で書くと、元と同じ内容に戻る。
+// Commit は1つのコミット。
+//
+// git が普通に作る形なら、ParseCommit で読んで Serialize で書くと、元と同じ内容に戻る。
+// author の空白が足りない、日時が0で始まる、といった崩れた形は読めるが、書くと整った形になり
+// ハッシュが変わる。別のリポジトリへ写すだけなら、読み取ったオブジェクトをそのまま使うこと。
 type Commit struct {
 	Tree      hash.SHA1   // ルートTreeオブジェクトのハッシュ
 	Parents   []hash.SHA1 // 親コミットのハッシュ（最初のコミットでは空、マージでは2つ以上）
@@ -134,7 +138,10 @@ func (c *Commit) Subject() string {
 func ParseCommit(content []byte) (*Commit, error) {
 	head, message, found := strings.Cut(string(content), "\n\n")
 	if !found {
-		return nil, errors.New("invalid commit: no blank line before message")
+		// git は、空行もメッセージもないコミットも正常として扱う
+		if head, found = strings.CutSuffix(head, "\n"); !found {
+			return nil, errors.New("invalid commit: header is cut off")
+		}
 	}
 
 	// ヘッダーは tree、parent（0個以上）、author、committer、その他の順に並ぶ

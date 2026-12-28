@@ -83,18 +83,24 @@ func formatCommit(h hash.SHA1, commit *objects.Commit, format string) string {
 		subject := strings.NewReplacer("\t", " ", "\r", " ").Replace(commit.Subject())
 		return fmt.Sprintf("%s\t%s\t%s\n", h, commit.Author.When.Format(time.RFC3339), subject)
 	default:
-		message := strings.TrimRight(commit.Message, "\n")
-		var merge string
-		if len(commit.Parents) > 1 {
-			merge = "Merge:"
-			for _, parent := range commit.Parents {
-				merge += " " + parent.Short(7)
-			}
-			merge += "\n"
-		}
-		return fmt.Sprintf("commit %s\n%sAuthor: %s <%s>\nDate:   %s\n\n    %s\n",
-			h, merge, commit.Author.Name, commit.Author.Email,
-			commit.Author.When.Format("Mon Jan 2 15:04:05 2006 -0700"),
-			strings.ReplaceAll(message, "\n", "\n    "))
+		return formatMedium(h, commit)
 	}
+}
+
+func formatMedium(h hash.SHA1, commit *objects.Commit) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "commit %s\n", h)
+	if len(commit.Parents) > 1 {
+		b.WriteString("Merge:")
+		for _, parent := range commit.Parents {
+			b.WriteString(" " + parent.Short(7))
+		}
+		b.WriteByte('\n')
+	}
+	fmt.Fprintf(&b, "Author: %s <%s>\n", commit.Author.Name, commit.Author.Email)
+	fmt.Fprintf(&b, "Date:   %s\n", commit.Author.When.Format("Mon Jan 2 15:04:05 2006 -0700"))
+	if message := strings.TrimRight(commit.Message, "\n"); message != "" {
+		fmt.Fprintf(&b, "\n    %s\n", strings.ReplaceAll(message, "\n", "\n    "))
+	}
+	return b.String()
 }
