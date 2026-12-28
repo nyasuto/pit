@@ -40,15 +40,9 @@ pit/
 │   │   └── atomicfile.go
 │   └── index/               # Staging area（予定）
 │       └── index.go
-├── pkg/
-│   ├── hash/                # SHA-1 hashing
-│   │   └── sha.go
-│   └── compress/            # zlib compression
-│       └── zlib.go
-├── examples/                # 使用例
-├── docs/                    # ドキュメント
-│   └── internals.md        # 内部設計の解説
-└── tests/                   # テストリポジトリ
+└── pkg/
+    └── hash/                # SHA-1 hashing
+        └── sha1.go
 ```
 
 ## 🚀 開発ロードマップ
@@ -176,14 +170,11 @@ pit fsck                     # 壊れた内容や切れたつながりを "ハ�
 ## 🧪 テスト
 
 ```bash
-# ユニットテスト
+# すべてのテスト
 go test ./...
 
-# 統合テスト
-./scripts/integration_test.sh
-
-# ベンチマーク
-go test -bench=. ./...
+# 本家gitとの照合と、保存中の強制終了のテストだけ
+make git-test
 ```
 
 ## 📊 進捗状況
