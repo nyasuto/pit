@@ -89,11 +89,8 @@ quality: fmt test
 
 # Git integration test
 .PHONY: git-test
-git-test: build
-	@echo "Running Git compatibility tests..."
-	@mkdir -p /tmp/pit-git-test
-	@cd /tmp/pit-git-test && ../../../$(shell pwd)/$(BUILD_DIR)/$(BINARY_NAME) init
-	@echo "Git compatibility test completed"
+git-test:
+	go test -v -run 'MatchesGit|Crash' ./cmd/pit
 
 # Help
 .PHONY: help
@@ -111,7 +108,7 @@ help:
 	@echo "  fmt           - Format code"
 	@echo "  lint          - Lint code"
 	@echo "  quality       - Run all quality checks (fmt + test)"
-	@echo "  git-test      - Run Git compatibility tests"
+	@echo "  git-test      - Compare with git and test forced termination"
 	@echo "  help          - Show this help"
 
 # Prevent make from treating files with these names as targets
