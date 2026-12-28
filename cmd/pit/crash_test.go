@@ -11,24 +11,28 @@ import (
 )
 
 const (
-	crashRounds   = 40
-	crashArticles = 100
+	crashRounds = 40
+	crashFiles  = 100
 )
 
 // 保存や参照の更新を途中で強制終了しても、保管済みの内容と履歴が壊れず、
 // 同じ操作をやり直せば続きから進められることを確かめる。
 func Test_Crash_KeepsStoreIntact(t *testing.T) {
-	r, _, head := newspaper(t)
+	r, _, head := twoCommitRepo(t)
 
 	// 途中のさまざまな時点で止められるように、最後まで動いたときの時間を測る
-	writeArticles(r, "計測")
+	writeFiles(r, "計測")
 	start := time.Now()
 	tree := r.ok("write-tree")
 	writeTime := time.Since(start)
 	commit := r.ok("commit-tree", tree, "-p", head, "-m", "計測")
-	start = time.Now()
-	r.ok("update-ref", "refs/heads/main", commit)
-	updateTime := time.Since(start)
+	// 1回だけ測ると、たまたま遅かったときに、毎回終わってから止めることになる
+	updateTime := time.Hour
+	for range 5 {
+		start = time.Now()
+		r.ok("update-ref", "refs/heads/main", commit)
+		updateTime = min(updateTime, time.Since(start))
+	}
 	head = commit
 
 	var writeKilled, updateKilled int
@@ -36,7 +40,7 @@ func Test_Crash_KeepsStoreIntact(t *testing.T) {
 		at := func(total time.Duration) time.Duration {
 			return total * time.Duration(round+1) / crashRounds
 		}
-		writeArticles(r, fmt.Sprintf("第%d号", round))
+		writeFiles(r, fmt.Sprintf("%d回目", round))
 
 		if r.kill(at(writeTime), "write-tree") {
 			writeKilled++
@@ -44,7 +48,7 @@ func Test_Crash_KeepsStoreIntact(t *testing.T) {
 		require.Empty(t, r.ok("fsck"), "write-tree の強制終了後 (%d回目)", round)
 		require.Equal(t, head, r.ok("rev-parse", "main"))
 
-		next := r.ok("commit-tree", r.ok("write-tree"), "-p", head, "-m", fmt.Sprintf("第%d号", round))
+		next := r.ok("commit-tree", r.ok("write-tree"), "-p", head, "-m", fmt.Sprintf("%d回目", round))
 		if r.kill(at(updateTime), "update-ref", "refs/heads/main", next) {
 			updateKilled++
 		}
@@ -65,10 +69,10 @@ func Test_Crash_KeepsStoreIntact(t *testing.T) {
 	assert.Equal(t, r.git("--git-dir=.pit", "log"), log)
 }
 
-func writeArticles(r *repo, edition string) {
+func writeFiles(r *repo, label string) {
 	r.t.Helper()
-	for i := range crashArticles {
-		r.write(fmt.Sprintf("articles/%d.md", i), fmt.Sprintf("%s 記事%d\n", edition, i))
+	for i := range crashFiles {
+		r.write(fmt.Sprintf("docs/%d.md", i), fmt.Sprintf("%s ファイル%d\n", label, i))
 	}
 }
 

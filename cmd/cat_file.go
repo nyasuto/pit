@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/nyasuto/pit/internal/objects"
+	"github.com/nyasuto/pit/internal/repo"
 )
 
 // cat-file command
@@ -29,10 +29,11 @@ func (cmd *CatFileCmd) Run() error {
 		return err
 	}
 
-	var err error
-
-	obj, err := objects.ReadFromHash(cmd.Hash)
-
+	r, err := repo.Find(".")
+	if err != nil {
+		return err
+	}
+	obj, err := r.Objects.ReadFromHash(cmd.Hash)
 	if err != nil {
 		return fmt.Errorf("failed to read object %q: %w", cmd.Hash, err)
 	}
@@ -51,8 +52,7 @@ func (cmd *CatFileCmd) Run() error {
 		return err
 	}
 	if cmd.Type {
-		fmt.Println(obj.Type)
-		return nil
+		return printLine(obj.Type)
 	}
 	return fmt.Errorf("no action specified, use -p to print or -t to print type")
 }

@@ -17,8 +17,8 @@ func newTestCommit(t *testing.T, message string) *Commit {
 	require.NoError(t, err)
 	commit := NewCommit(tree, message)
 	commit.Author = Person{
-		Name:     "マチ新聞",
-		Email:    "news@machi.test",
+		Name:     "山田 太郎",
+		Email:    "taro@example.com",
 		When:     time.Unix(1798427849, 0),
 		TimeZone: "+0900",
 	}
@@ -30,7 +30,7 @@ func Test_ParseCommit_RoundTrip(t *testing.T) {
 	require.NoError(t, err)
 
 	for _, withParent := range []bool{false, true} {
-		commit := newTestCommit(t, "速報\n\n本文\n")
+		commit := newTestCommit(t, "題名\n\n本文\n")
 		if withParent {
 			commit.Parents = &parent
 		}

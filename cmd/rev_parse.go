@@ -1,9 +1,7 @@
 package cmd
 
 import (
-	"fmt"
-
-	"github.com/nyasuto/pit/internal/refs"
+	"github.com/nyasuto/pit/internal/repo"
 )
 
 // rev-parse command
@@ -12,10 +10,13 @@ type RevParseCmd struct {
 }
 
 func (cmd *RevParseCmd) Run() error {
-	h, err := refs.Resolve(cmd.Rev)
+	r, err := repo.Find(".")
 	if err != nil {
 		return err
 	}
-	fmt.Println(h)
-	return nil
+	h, err := r.Refs.Resolve(cmd.Rev)
+	if err != nil {
+		return err
+	}
+	return printLine(h)
 }

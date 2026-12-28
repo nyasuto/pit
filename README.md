@@ -28,10 +28,15 @@ pit/
 │   │   └── main.go          # CLIエントリーポイント
 │   └── *.go                 # 各コマンド
 ├── internal/
+│   ├── repo/                # .pit を探し、保存先をまとめて渡す
+│   │   ├── repo.go          # .pit を探して開く
+│   │   ├── init.go          # .pit を作る
+│   │   └── owner.go         # 他人の .pit を使わない
 │   ├── objects/             # Git Objects (Blob, Tree, Commit)
 │   │   ├── blob.go
 │   │   ├── tree.go
-│   │   └── commit.go
+│   │   ├── commit.go
+│   │   └── store.go         # .pit/objects の読み書き
 │   ├── refs/                # References (branches, tags)
 │   │   └── refs.go
 │   ├── fsck/                # 保管内容の検査
@@ -59,15 +64,16 @@ pit/
 
 **コマンド**:
 ```bash
-pit hash-object <file>    # ファイルをBlob Objectとして保存
-pit cat-file <hash>       # オブジェクトの内容を表示
+pit hash-object <file>      # ファイルのハッシュを計算
+pit hash-object -w <file>   # ファイルをBlob Objectとして保存
+pit cat-file <hash>         # オブジェクトの内容を表示
 ```
 
 ### Phase 2: Basic Commands（基本コマンド）🛠️
 **目標**: 最小限のGit操作を可能に
 
 - [x] `pit init` - リポジトリ初期化
-- [x] `pit write-tree` - 今のディレクトリをTree Objectとして保存
+- [x] `pit write-tree` - リポジトリ全体をTree Objectとして保存
 - [x] `pit commit-tree` / `pit update-ref` / `pit rev-parse` - 手動でのコミットと参照の操作
 - [x] `pit log` - コミット履歴表示
 - [x] `pit fsck` - 保管内容の検査
@@ -82,8 +88,9 @@ pit cat-file <hash>       # オブジェクトの内容を表示
 
 - [ ] `pit branch` - ブランチ一覧・作成
 - [ ] `pit checkout` - ブランチ切り替え
-- [ ] HEAD参照の管理
-- [ ] refs/heads/の実装
+- [x] refs/heads/ の読み書き（`internal/refs`）
+- [x] HEAD が指すブランチの読み取りと更新（`internal/refs`）
+- [ ] HEAD を別のブランチに切り替える処理
 
 ### Phase 4: Diff & Merge（差分とマージ）🔀
 **目標**: 変更の可視化と統合
@@ -138,24 +145,27 @@ git clone https://github.com/nyasuto/pit.git
 cd pit
 go build -o pit cmd/pit/main.go
 
+# このターミナルで pit と打てるようにする
+export PATH="$PWD:$PATH"
+
 # 最初のコマンドを試す
-./pit init my-repo
+pit init my-repo
 cd my-repo
 echo "Hello, Pit!" > hello.txt
-../pit cat-file -p $(../pit hash-object -w hello.txt)
+pit cat-file -p $(pit hash-object -w hello.txt)
 ```
 
 ### 履歴を作る
 
-`pit add` と `pit commit` はまだないので、今のディレクトリ全体を手動でコミットします。
+`pit add` と `pit commit` はまだないので、リポジトリ全体を手動でコミットします。
 
 ```bash
 # 最初のコミットには親がない
-C=$(pit commit-tree $(pit write-tree) -m "最初の記事")
+C=$(pit commit-tree $(pit write-tree) -m "最初のコミット")
 pit update-ref refs/heads/main $C
 
 # 2つ目からは -p で親を指定する
-C=$(pit commit-tree $(pit write-tree) -p main -m "速報: よろず商店が復旧")
+C=$(pit commit-tree $(pit write-tree) -p main -m "2つ目のコミット")
 pit update-ref refs/heads/main $C
 
 pit log                      # 履歴を表示
@@ -163,6 +173,14 @@ pit log --format=tsv -n 20   # プログラム向け: ハッシュ、日時（RF
 pit rev-parse main           # 参照や短縮ハッシュを完全なハッシュにする（なければ0以外で終了）
 pit fsck                     # 壊れた内容や切れたつながりを "ハッシュ<TAB>理由" で表示（あれば0以外で終了）
 ```
+
+git と同じく、サブディレクトリからも使えます。`.pit` は親ディレクトリへさかのぼって探し、
+`write-tree` はどこで実行してもリポジトリ全体を対象にします。リポジトリの外ではエラーになります。
+
+ほかの利用者が持つリポジトリは、git と同じく使わずにエラーにします。信用できる場所なら、
+環境変数 `PIT_SAFE_DIRECTORY` にリポジトリの最上位の絶対パス（全部なら `*`）を入れてください。
+
+`-m` を複数付けると、空行で区切った段落になります（1つ目が題名、2つ目からが本文）。
 
 作成者は `--author-name` と `--author-email`、または環境変数 `PIT_AUTHOR_NAME` と
 `PIT_AUTHOR_EMAIL` で指定します。省くとログイン名とホスト名を使います。
@@ -220,17 +238,3 @@ Git（ギット）の内部を掘り下げる「穴（Pit）」のように、�
 - **深い**: Gitの内部構造を深く理解
 - **掘る**: 表面的でなく、本質を掘り下げる
 - **学ぶ**: 知識の穴を埋める教育ツール
-
----
-
-**現在のステータス**: ✅ Phase 1 完了！Phase 2 進行中
-
-```go
-// 完成したコア機能
-✅ Blob:   NewBlob(data []byte) object
-✅ Tree:   NewTree(), AddEntry(), serialize()  
-✅ Commit: NewCommit(tree, message), SetAuthor()
-✅ 全テスト成功、Git仕様準拠、互換性確保
-```
-
-*Last Updated: 2026-12-28*

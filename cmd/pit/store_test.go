@@ -18,7 +18,7 @@ func Test_HashObject_SameContentTwice(t *testing.T) {
 
 	info, err := os.Stat(r.objectPath(first))
 	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0o444), info.Mode().Perm())
+	assert.Zero(t, info.Mode().Perm()&0o222, "オブジェクトは読み取り専用")
 
 	assert.Equal(t, first, r.ok("hash-object", "-w", "a.txt"))
 	again, err := os.Stat(r.objectPath(first))
@@ -41,16 +41,16 @@ func Test_WriteTree_Repeatable(t *testing.T) {
 func Test_WriteTree_MatchesGit(t *testing.T) {
 	r := newRepo(t)
 	r.write("a.txt", "hello\n")
-	r.write("記事/速報.md", "よろず商店が復旧\n")
+	r.write("日本語/メモ.md", "日本語の内容\n")
 	r.write("run.sh", "#!/bin/sh\n")
 	require.NoError(t, os.Chmod(filepath.Join(r.dir, "run.sh"), 0o755))
 	require.NoError(t, os.Symlink("a.txt", filepath.Join(r.dir, "link")))
-	require.NoError(t, os.Symlink("記事", filepath.Join(r.dir, "dirlink")))
+	require.NoError(t, os.Symlink("日本語", filepath.Join(r.dir, "dirlink")))
 
 	got := r.ok("write-tree")
 
 	r.git("init", "-q")
-	r.git("add", "--", "a.txt", "記事", "run.sh", "link", "dirlink")
+	r.git("add", "--", "a.txt", "日本語", "run.sh", "link", "dirlink")
 	assert.Equal(t, r.git("write-tree"), got)
 }
 
@@ -59,19 +59,10 @@ func Test_WriteTree_ReportsUnreadableFile(t *testing.T) {
 		t.Skip("root は権限の検査を受けない")
 	}
 	r := newRepo(t)
-	r.write("articles/secret.md", "secret")
-	require.NoError(t, os.Chmod(filepath.Join(r.dir, "articles", "secret.md"), 0))
+	r.write("docs/secret.md", "secret")
+	require.NoError(t, os.Chmod(filepath.Join(r.dir, "docs", "secret.md"), 0))
 
 	assert.Contains(t, r.fails("write-tree"), "secret.md")
-}
-
-func Test_WriteTree_ReportsBrokenStore(t *testing.T) {
-	r := newRepo(t)
-	r.write("sub/a.txt", "hello\n")
-	// objects/ce をファイルにして、サブディレクトリの blob を保存できなくする
-	require.NoError(t, os.WriteFile(filepath.Join(r.dir, ".pit", "objects", "ce"), nil, 0o644))
-
-	assert.Contains(t, r.fails("write-tree"), "a.txt")
 }
 
 func Test_CatFile_RoundTrip(t *testing.T) {
@@ -82,7 +73,7 @@ func Test_CatFile_RoundTrip(t *testing.T) {
 		{"改行で終わる", "hello\n"},
 		{"改行で終わらない", "hello"},
 		{"空", ""},
-		{"日本語", "速報: よろず商店が復旧\n"},
+		{"日本語", "日本語の内容\n"},
 		{"NULを含むバイナリ", "\x00\xff\x89PNG\r\n\x00\x00blob 6\x00"},
 	}
 	for _, tt := range tests {

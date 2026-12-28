@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/nyasuto/pit/internal/objects"
-	"github.com/nyasuto/pit/internal/refs"
+	"github.com/nyasuto/pit/internal/repo"
 	"github.com/nyasuto/pit/pkg/hash"
 )
 
@@ -41,21 +41,25 @@ func (cmd *LogCmd) Run() error {
 		format = logFormatOneline
 	}
 
-	h, err := refs.Resolve(cmd.Rev)
+	r, err := repo.Find(".")
+	if err != nil {
+		return err
+	}
+	h, err := r.Refs.Resolve(cmd.Rev)
 	if err != nil {
 		return err
 	}
 
 	out := bufio.NewWriter(os.Stdout)
 	// 途中で壊れたコミットに当たっても、そこまでの履歴は出力する
-	return errors.Join(writeLog(out, h, cmd.MaxCount, format), out.Flush())
+	return errors.Join(writeLog(out, r.Objects, h, cmd.MaxCount, format), out.Flush())
 }
 
 // writeLog は h から親をたどって出力する。maxCount が負なら最後までたどる。
 // ReadCommit がハッシュを確かめるので、親子関係が輪になることはない。
-func writeLog(w io.Writer, h hash.SHA1, maxCount int, format string) error {
+func writeLog(w io.Writer, store *objects.Store, h hash.SHA1, maxCount int, format string) error {
 	for n := 0; maxCount < 0 || n < maxCount; n++ {
-		commit, err := objects.ReadCommit(h)
+		commit, err := store.ReadCommit(h)
 		if err != nil {
 			return err
 		}

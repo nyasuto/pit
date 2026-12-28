@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"github.com/nyasuto/pit/internal/objects"
+	"github.com/nyasuto/pit/internal/repo"
 )
 
 // hash-object command
@@ -30,40 +31,41 @@ func (cmd *HashObjectCmd) Run() error {
 		return err
 	}
 
-	var data []byte
-	var err error
-
-	if cmd.Stdin {
-		data, err = io.ReadAll(os.Stdin)
+	// 保存できない場所なら、標準入力を読み終える前に知らせる
+	var store *objects.Store
+	if cmd.Write {
+		r, err := repo.Find(".")
 		if err != nil {
-			return fmt.Errorf("failed to read from stdin: %w", err)
+			return err
 		}
-	} else {
-		data, err = os.ReadFile(cmd.File)
-		if err != nil {
-			return fmt.Errorf("failed to read file %q: %w", cmd.File, err)
-		}
+		store = r.Objects
 	}
 
-	return cmd.processData(data)
-}
-
-func (cmd *HashObjectCmd) processData(data []byte) error {
-	// blobオブジェクト作成
+	data, err := cmd.read()
+	if err != nil {
+		return err
+	}
 	blob := objects.NewBlob(data)
-
-	// ハッシュ値取得
-	hash := blob.Hash.String()
-
-	// -w オプションが指定されていれば保存
-	if cmd.Write {
-		_, err := objects.Write(blob)
-		if err != nil {
+	if store != nil {
+		if err := store.Write(blob); err != nil {
 			return fmt.Errorf("failed to write object: %w", err)
 		}
 	}
+	return printLine(blob.Hash)
+}
 
-	// ハッシュ値を出力
-	fmt.Println(hash)
-	return nil
+// read は、標準入力かファイルの中身を返す。
+func (cmd *HashObjectCmd) read() ([]byte, error) {
+	if cmd.Stdin {
+		data, err := io.ReadAll(os.Stdin)
+		if err != nil {
+			return nil, fmt.Errorf("failed to read from stdin: %w", err)
+		}
+		return data, nil
+	}
+	data, err := os.ReadFile(cmd.File)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read file %q: %w", cmd.File, err)
+	}
+	return data, nil
 }

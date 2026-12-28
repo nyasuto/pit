@@ -3,7 +3,9 @@ package atomicfile
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 )
@@ -14,13 +16,14 @@ const TempPrefix = ".tmp-"
 
 // Write は一時ファイルに書いてディスクに届けてから、path に名前を変える。
 // path には、古い内容か新しい内容のどちらかが必ず丸ごと入っている。
+// 権限は os.WriteFile と同じく、perm から umask を除いたものになる。
 func Write(path string, data []byte, perm fs.FileMode) (err error) {
 	dir := filepath.Dir(path)
-	if err := mkdirAll(dir); err != nil {
+	if err := MkdirAll(dir); err != nil {
 		return err
 	}
 
-	tmp, err := os.CreateTemp(dir, TempPrefix+"*")
+	tmp, err := createTemp(dir, perm)
 	if err != nil {
 		return err
 	}
@@ -32,9 +35,6 @@ func Write(path string, data []byte, perm fs.FileMode) (err error) {
 	}()
 
 	if _, err := tmp.Write(data); err != nil {
-		return err
-	}
-	if err := tmp.Chmod(perm); err != nil {
 		return err
 	}
 	if err := tmp.Sync(); err != nil {
@@ -50,8 +50,21 @@ func Write(path string, data []byte, perm fs.FileMode) (err error) {
 	return syncDir(dir)
 }
 
-// mkdirAll は dir を作り、作ったことを親ディレクトリにも同期する。
-func mkdirAll(dir string) error {
+// createTemp は dir に、まだない名前のファイルを作る。
+// os.CreateTemp は権限を選べず、後から Chmod すると umask が効かないので使わない。
+func createTemp(dir string, perm fs.FileMode) (*os.File, error) {
+	for {
+		name := filepath.Join(dir, fmt.Sprintf("%s%016x", TempPrefix, rand.Uint64()))
+		f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
+		if !errors.Is(err, fs.ErrExist) {
+			return f, err
+		}
+	}
+}
+
+// MkdirAll は dir を作り、作ったことを親ディレクトリにも同期する。
+// 権限は umask だけで決まる。
+func MkdirAll(dir string) error {
 	_, err := os.Stat(dir)
 	if err == nil {
 		return nil
@@ -61,11 +74,11 @@ func mkdirAll(dir string) error {
 	}
 	parent := filepath.Dir(dir)
 	if parent != dir {
-		if err := mkdirAll(parent); err != nil {
+		if err := MkdirAll(parent); err != nil {
 			return err
 		}
 	}
-	if err := os.Mkdir(dir, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
+	if err := os.Mkdir(dir, 0o777); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
 	}
 	return syncDir(parent)
@@ -73,6 +86,9 @@ func mkdirAll(dir string) error {
 
 func syncDir(dir string) error {
 	d, err := os.Open(dir)
+	if errors.Is(err, fs.ErrPermission) {
+		return nil // 書けても読めないディレクトリは、開けないので同期できない
+	}
 	if err != nil {
 		return err
 	}
