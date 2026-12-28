@@ -13,7 +13,7 @@ func Test_Fsck_Healthy(t *testing.T) {
 	r := newRepo(t)
 	assert.Empty(t, r.ok("fsck"), "空のリポジトリも正常")
 
-	r, _, _ = newspaper(t)
+	r, _, _ = twoCommitRepo(t)
 	r.ok("update-ref", "refs/tags/v1", "main")
 	// 書き込み中に落ちた残りは、問題として数えない
 	r.write(".pit/refs/heads/.tmp-1", "")
@@ -22,7 +22,7 @@ func Test_Fsck_Healthy(t *testing.T) {
 }
 
 func Test_Fsck_Problems(t *testing.T) {
-	const article = "開店\n"
+	const content = "最初の内容\n"
 
 	tests := []struct {
 		name   string
@@ -30,7 +30,7 @@ func Test_Fsck_Problems(t *testing.T) {
 		want   func(blob, commit string) []string // 出力に含まれるはずの文字列
 	}{
 		{
-			name: "記事を別の内容に差し替えた",
+			name: "blobを別の内容に差し替えた",
 			damage: func(r *repo, blob, _ string) {
 				r.write("fake.md", "改ざん\n")
 				fake, err := os.ReadFile(r.objectPath(r.ok("hash-object", "-w", "fake.md")))
@@ -42,12 +42,12 @@ func Test_Fsck_Problems(t *testing.T) {
 			},
 		},
 		{
-			name:   "記事のファイルが空になった",
+			name:   "blobのファイルが空になった",
 			damage: func(r *repo, blob, _ string) { r.replaceObject(blob, nil) },
 			want:   func(blob, _ string) []string { return []string{blob + "\t"} },
 		},
 		{
-			name:   "記事が消えた",
+			name:   "blobが消えた",
 			damage: func(r *repo, blob, _ string) { require.NoError(r.t, os.Remove(r.objectPath(blob))) },
 			want:   func(blob, _ string) []string { return []string{"blob " + blob + " is missing"} },
 		},
@@ -81,8 +81,8 @@ func Test_Fsck_Problems(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r, first, _ := newspaper(t)
-			r.write("same.md", article)
+			r, first, _ := twoCommitRepo(t)
+			r.write("same.md", content)
 			blob := r.ok("hash-object", "same.md")
 			tt.damage(r, blob, first)
 
