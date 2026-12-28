@@ -55,8 +55,8 @@ func (p Person) validateTimeZone() error {
 }
 
 // timeZone は、読み取れる時差の形。git fsck が認めるのは4桁だけだが、git log は
-// 古い履歴にあるほかの桁数も読む。6桁までなら、秒にしても32ビットに収まる。
-var timeZone = regexp.MustCompile(`^[+-][0-9]{1,6}$`)
+// 古い履歴にあるほかの桁数も読む。8桁までなら、32ビットの int にも収まる。
+var timeZone = regexp.MustCompile(`^[+-][0-9]{1,8}$`)
 
 // parsePerson は "名前 <メール> 秒 +0900" を読み取る。
 func parsePerson(s string) (Person, error) {
@@ -97,8 +97,8 @@ func (p Person) zone() int {
 func (p Person) format(layout string) string {
 	zone := p.zone()
 	// 時差が24時間を超えていても、git と同じく、そのとおりに計算する
-	seconds := (zone/100*60 + zone%100) * 60
-	return p.When.In(time.FixedZone("", seconds)).Format(layout)
+	minutes := zone/100*60 + zone%100
+	return p.When.UTC().Add(time.Duration(minutes) * time.Minute).Format(layout)
 }
 
 // DisplayName は、git log と同じく、後ろの空白を除いた名前を返す。

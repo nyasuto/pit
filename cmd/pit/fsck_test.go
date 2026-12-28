@@ -126,6 +126,18 @@ func Test_Fsck_Problems(t *testing.T) {
 			want: func(_, _ string) []string { return []string{"\tinvalid tree: "} },
 		},
 		{
+			name: "時差が数字4桁でないコミットの先が消えた",
+			damage: func(r *repo, _, commit string) {
+				lost := strings.Repeat("1", 40)
+				odd := r.object("commit", "tree "+lost+"\nauthor A <a@x> 1 +9\ncommitter A <a@x> 1 +0000\n\nm\n")
+				r.write(".pit/refs/heads/main", odd+"\n")
+			},
+			want: func(_, _ string) []string {
+				lost := strings.Repeat("1", 40)
+				return []string{"\tauthor time zone \"+9\"", "\ttree: tree " + lost + " is missing"}
+			},
+		},
+		{
 			name: "時差が数字4桁でない",
 			damage: func(r *repo, _, commit string) {
 				tree := strings.Fields(r.ok("cat-file", "-p", commit))[1]
@@ -195,11 +207,19 @@ func Test_Fsck_AcceptsWhatGitAccepts(t *testing.T) {
 	r, first, _ := twoCommitRepo(t)
 	r.write("same.md", "最初の内容\n")
 	blob, tree := r.ok("hash-object", "same.md"), r.ok("write-tree")
-	r.object("tree", "100664 old\x00"+hashBytes(t, blob)+"160000 sub\x00"+hashBytes(t, strings.Repeat("1", 40)))
+	r.object("tree", "100664 old\x00"+hashBytes(t, blob)+"160000 sub\x00"+hashBytes(t, strings.Repeat("1", 40))+"160755 sub2\x00"+hashBytes(t, strings.Repeat("1", 40)))
 	r.object("tree", "40755 dir\x00"+hashBytes(t, tree))
 	r.object("commit", "tree "+tree+"\nparent "+first+"\nauthor A <a@x> 1 +2500\ncommitter A <a@x> 1 -0000\n\nm\n")
 	r.git("--git-dir=.pit", "fsck")
 	assert.Empty(t, r.ok("fsck"))
+}
+
+func Test_Fsck_OddTimeZoneIsNotBroken(t *testing.T) {
+	r, first, _ := twoCommitRepo(t)
+	tree := r.ok("write-tree")
+	odd := r.object("commit", "tree "+tree+"\nparent "+first+"\nauthor A <a@x> 1 +9\ncommitter A <a@x> 1 +0000\n\nm\n")
+	r.ok("update-ref", "HEAD", odd)
+	assert.Equal(t, 1, strings.Count(r.run("fsck").stdout, "\n"), "読めるので、指している側までは報告しない")
 }
 
 func Test_Fsck_ReportsBrokenObjectOnce(t *testing.T) {

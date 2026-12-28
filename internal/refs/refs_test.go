@@ -114,6 +114,8 @@ func Test_Resolve_Precedence(t *testing.T) {
 	require.NoError(t, s.Update("refs/tags/same", second))
 	require.NoError(t, s.Update("refs/tags/heads/same", second))
 	require.NoError(t, s.Update("refs/tags/refs/heads/same", second))
+	require.NoError(t, s.Update("refs/refs/heads/same", second))
+	require.NoError(t, s.Update("refs/HEAD", second))
 	require.NoError(t, s.Update("refs/heads/main", first))
 	require.NoError(t, s.Update("refs/heads/HEAD", second))
 	require.NoError(t, s.Update("refs/heads/"+first.Short(7), second))

@@ -89,8 +89,10 @@ func (c *checker) report(subject, reason string) {
 func (c *checker) checkObject(h hash.SHA1) {
 	links, objType, err := inspect(c.repo.Objects, h)
 	if err != nil {
-		c.broken[h] = true
 		c.report(h.String(), err.Error())
+	}
+	if objType == "" {
+		c.broken[h] = true
 		return
 	}
 	c.types[h] = objType
@@ -98,6 +100,7 @@ func (c *checker) checkObject(h hash.SHA1) {
 }
 
 // inspect はオブジェクトの中身を確かめ、そこから指しているものを集める。
+// 読めなければ、種類は空になる。問題はあっても読めるときは、エラーと一緒に種類と links も返す。
 func inspect(store *objects.Store, h hash.SHA1) ([]link, objects.ObjectType, error) {
 	obj, err := store.ReadVerified(h)
 	if err != nil {
@@ -123,13 +126,11 @@ func inspect(store *objects.Store, h hash.SHA1) ([]link, objects.ObjectType, err
 		if err != nil {
 			return nil, "", err
 		}
-		if err := commit.ValidateTimeZones(); err != nil {
-			return nil, "", err
-		}
 		links = append(links, link{h, commit.Tree, objects.ObjectTypeTree, "tree"})
 		for _, parent := range commit.Parents {
 			links = append(links, link{h, parent, objects.ObjectTypeCommit, "parent"})
 		}
+		return links, obj.Type, commit.ValidateTimeZones()
 	case objects.ObjectTypeTag:
 		target, targetType, err := objects.ParseTagTarget(obj.Content())
 		if err != nil {

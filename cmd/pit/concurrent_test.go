@@ -17,17 +17,21 @@ import (
 
 // fsck が一覧を読んだあとに、ほかのコマンドが保存しても、「ない」と報告しない。
 func Test_Fsck_WhileSaving(t *testing.T) {
-	res, _, _ := fsckWhileSaving(t, true)
-	assert.Equal(t, result{}, res)
+	for _, ref := range []string{"refs/heads/main", "HEAD"} {
+		t.Run(ref, func(t *testing.T) {
+			res, _, _ := fsckWhileSaving(t, ref, true)
+			assert.Equal(t, result{}, res)
 
-	res, docs, blob := fsckWhileSaving(t, false)
-	assert.Equal(t, docs+"\tentry \"1.md\": blob "+blob+" is missing\n", res.stdout, "増えたものの先も調べる")
-	assert.NotEqual(t, 0, res.code)
+			res, docs, blob := fsckWhileSaving(t, ref, false)
+			assert.Equal(t, docs+"\tentry \"1.md\": blob "+blob+" is missing\n", res.stdout, "増えたものの先も調べる")
+			assert.NotEqual(t, 0, res.code)
+		})
+	}
 }
 
-// fsckWhileSaving は、fsck が一覧を読んでから中身を読むまでの間に、コミットを1つ増やす。
+// fsckWhileSaving は、fsck が一覧を読んでから中身を読むまでの間に、コミットを1つ増やして ref に入れる。
 // complete でなければ、そのコミットの blob が1つ欠けている。
-func fsckWhileSaving(t *testing.T, complete bool) (res result, docs, blob string) {
+func fsckWhileSaving(t *testing.T, ref string, complete bool) (res result, docs, blob string) {
 	t.Helper()
 	r, first, second := twoCommitRepo(t)
 	r.write("docs/1.md", "あとから保存する内容\n")
@@ -52,7 +56,7 @@ func fsckWhileSaving(t *testing.T, complete bool) (res result, docs, blob string
 				require.NoError(t, os.WriteFile(r.objectPath(h), data, 0o444))
 			}
 		}
-		r.write(".pit/refs/heads/main", later+"\n")
+		r.write(".pit/"+ref, later+"\n")
 	}), docs, blob
 }
 

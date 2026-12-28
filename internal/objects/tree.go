@@ -20,7 +20,7 @@ type Tree struct {
 }
 
 func isDirectory(mode ObjectMode) bool {
-	return mode == ModeDir // 040000 in octal
+	return mode.Canonical() == ModeDir
 }
 
 func (t *Tree) toObject() object {

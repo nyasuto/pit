@@ -26,6 +26,16 @@ func Test_ParseTree_RoundTrip(t *testing.T) {
 	assert.Empty(t, got.Entries)
 }
 
+// 古い git が作ったモードでも、読んで書き戻したときに並び順が変わらない。
+func Test_ParseTree_RoundTrip_OldModes(t *testing.T) {
+	h := strings.Repeat("h", 20)
+	content := "100644 a.txt\x00" + h + "40755 a\x00" + h + "100664 a0\x00" + h
+	tree, err := ParseTree([]byte(content))
+	require.NoError(t, err)
+	obj := tree.Serialize()
+	assert.Equal(t, content, string(obj.Content()))
+}
+
 func Test_ParseTree_Errors(t *testing.T) {
 	h := strings.Repeat("h", 20)
 	tests := []struct {
