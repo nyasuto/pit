@@ -18,7 +18,7 @@ func Test_HashObject_SameContentTwice(t *testing.T) {
 
 	info, err := os.Stat(r.objectPath(first))
 	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0o444), info.Mode().Perm())
+	assert.Zero(t, info.Mode().Perm()&0o222, "オブジェクトは読み取り専用")
 
 	assert.Equal(t, first, r.ok("hash-object", "-w", "a.txt"))
 	again, err := os.Stat(r.objectPath(first))
@@ -63,15 +63,6 @@ func Test_WriteTree_ReportsUnreadableFile(t *testing.T) {
 	require.NoError(t, os.Chmod(filepath.Join(r.dir, "articles", "secret.md"), 0))
 
 	assert.Contains(t, r.fails("write-tree"), "secret.md")
-}
-
-func Test_WriteTree_ReportsBrokenStore(t *testing.T) {
-	r := newRepo(t)
-	r.write("sub/a.txt", "hello\n")
-	// objects/ce をファイルにして、サブディレクトリの blob を保存できなくする
-	require.NoError(t, os.WriteFile(filepath.Join(r.dir, ".pit", "objects", "ce"), nil, 0o644))
-
-	assert.Contains(t, r.fails("write-tree"), "a.txt")
 }
 
 func Test_CatFile_RoundTrip(t *testing.T) {

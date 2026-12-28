@@ -206,19 +206,3 @@ func parsePerson(s string) (Person, error) {
 		TimeZone: zone,
 	}, nil
 }
-
-// ReadCommit は h のcommitを読み取る。内容がハッシュと合わなければエラーにする。
-func ReadCommit(h hash.SHA1) (*Commit, error) {
-	obj, err := ReadVerified(h)
-	if err != nil {
-		return nil, err
-	}
-	if obj.Type != ObjectTypeCommit {
-		return nil, fmt.Errorf("object %s is a %s, not a commit", h, obj.Type)
-	}
-	commit, err := ParseCommit(obj.Content())
-	if err != nil {
-		return nil, fmt.Errorf("object %s: %w", h, err)
-	}
-	return commit, nil
-}

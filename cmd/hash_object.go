@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"github.com/nyasuto/pit/internal/objects"
+	"github.com/nyasuto/pit/internal/repo"
 )
 
 // hash-object command
@@ -52,18 +53,17 @@ func (cmd *HashObjectCmd) processData(data []byte) error {
 	// blobオブジェクト作成
 	blob := objects.NewBlob(data)
 
-	// ハッシュ値取得
-	hash := blob.Hash.String()
-
 	// -w オプションが指定されていれば保存
 	if cmd.Write {
-		_, err := objects.Write(blob)
+		r, err := repo.Find(".")
 		if err != nil {
+			return err
+		}
+		if err := r.Objects.Write(blob); err != nil {
 			return fmt.Errorf("failed to write object: %w", err)
 		}
 	}
 
 	// ハッシュ値を出力
-	fmt.Println(hash)
-	return nil
+	return printLine(blob.Hash)
 }

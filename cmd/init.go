@@ -4,6 +4,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/nyasuto/pit/internal/atomicfile"
+	"github.com/nyasuto/pit/internal/repo"
 )
 
 func initRepository(targetDir string) error {
@@ -14,10 +17,14 @@ func initRepository(targetDir string) error {
 	}
 
 	// .pitディレクトリのパス
-	pitDir := filepath.Join(absPath, ".pit")
+	pitDir := filepath.Join(absPath, repo.DirName)
 
-	// .pitディレクトリが既に存在するかチェック
-	if _, err := os.Stat(pitDir); !os.IsNotExist(err) {
+	// 作りかけの .pit なら、足りないものを補って完成させる
+	initialized, err := repo.IsInitialized(pitDir)
+	if err != nil {
+		return err
+	}
+	if initialized {
 		return fmt.Errorf("repository already exists at %s", pitDir)
 	}
 
@@ -31,8 +38,7 @@ func initRepository(targetDir string) error {
 		return fmt.Errorf("failed to create initial files: %w", err)
 	}
 
-	fmt.Printf("Initialized empty Pit repository in %s\n", pitDir)
-	return nil
+	return printLine("Initialized empty Pit repository in " + pitDir)
 }
 
 func createRepositoryStructure(pitDir string) error {
@@ -55,13 +61,6 @@ func createRepositoryStructure(pitDir string) error {
 }
 
 func createInitialFiles(pitDir string) error {
-	// HEAD ファイルを作成 (デフォルトブランチはmain)
-	headPath := filepath.Join(pitDir, "HEAD")
-	headContent := "ref: refs/heads/main\n"
-	if err := os.WriteFile(headPath, []byte(headContent), 0644); err != nil {
-		return fmt.Errorf("failed to create HEAD file: %w", err)
-	}
-
 	// config ファイルを作成
 	configPath := filepath.Join(pitDir, "config")
 	configContent := `[core]
@@ -79,6 +78,14 @@ func createInitialFiles(pitDir string) error {
 	descContent := "Unnamed repository; edit this file 'description' to name the repository.\n"
 	if err := os.WriteFile(descPath, []byte(descContent), 0644); err != nil {
 		return fmt.Errorf("failed to create description file: %w", err)
+	}
+
+	// HEAD ファイルを作成 (デフォルトブランチはmain)
+	// HEAD があれば初期化が終わったと見なすので、必ず最後に作る
+	headPath := filepath.Join(pitDir, "HEAD")
+	headContent := "ref: refs/heads/main\n"
+	if err := atomicfile.Write(headPath, []byte(headContent), 0644); err != nil {
+		return fmt.Errorf("failed to create HEAD file: %w", err)
 	}
 
 	return nil

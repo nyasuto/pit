@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -43,22 +44,39 @@ func newRepo(t *testing.T) *repo {
 	return r
 }
 
+// environ は、GIT_ で始まるものを除いた環境変数を返す。
+// git のフックからテストを動かすと GIT_DIR などが渡され、
+// 残しておくと、テストの git が開発者の本物のリポジトリを書き換える。
+func environ() []string {
+	return slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		return strings.HasPrefix(kv, "GIT_")
+	})
+}
+
 func (r *repo) command(args ...string) *exec.Cmd {
 	cmd := exec.Command(os.Args[0], args...)
 	cmd.Dir = r.dir
-	cmd.Env = append(os.Environ(), runAsPitEnv+"=1")
+	cmd.Env = append(environ(), runAsPitEnv+"=1")
 	cmd.Env = append(cmd.Env, r.env...)
 	return cmd
 }
 
 func (r *repo) run(args ...string) result {
 	r.t.Helper()
-	cmd := r.command(args...)
+	return r.runCommand(r.command(args...))
+}
+
+// runCommand は cmd を実行する。cmd に Stdout があれば、そのまま使う。
+func (r *repo) runCommand(cmd *exec.Cmd) result {
+	r.t.Helper()
 	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if cmd.Stdout == nil {
+		cmd.Stdout = &stdout
+	}
+	cmd.Stderr = &stderr
 	err := cmd.Run()
 	if _, isExit := err.(*exec.ExitError); err != nil && !isExit {
-		r.t.Fatalf("pit %v: %v", args, err)
+		r.t.Fatalf("%v: %v", cmd.Args, err)
 	}
 	return result{stdout.String(), stderr.String(), cmd.ProcessState.ExitCode()}
 }
@@ -80,6 +98,15 @@ func (r *repo) fails(args ...string) string {
 	return res.stderr
 }
 
+// in は、同じリポジトリのサブディレクトリで pit を動かすための repo を返す。
+func (r *repo) in(dir string) *repo {
+	r.t.Helper()
+	sub := *r
+	sub.dir = filepath.Join(r.dir, dir)
+	require.NoError(r.t, os.MkdirAll(sub.dir, 0o755))
+	return &sub
+}
+
 func (r *repo) write(name, content string) {
 	r.t.Helper()
 	path := filepath.Join(r.dir, name)
@@ -98,7 +125,7 @@ func (r *repo) git(args ...string) string {
 	}
 	cmd := exec.Command("git", args...)
 	cmd.Dir = r.dir
-	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+	cmd.Env = append(environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
 	out, err := cmd.CombinedOutput()
 	require.NoError(r.t, err, "git %v: %s", args, out)
 	return strings.TrimSuffix(string(out), "\n")

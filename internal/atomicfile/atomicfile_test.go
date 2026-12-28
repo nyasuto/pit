@@ -14,15 +14,20 @@ func Test_Write(t *testing.T) {
 	path := filepath.Join(dir, "a", "b", "file")
 
 	require.NoError(t, Write(path, []byte("old"), 0o444))
-	require.NoError(t, Write(path, []byte("new"), 0o644), "読み取り専用のファイルも置き換えられる")
+	require.NoError(t, Write(path, []byte("new"), 0o666), "読み取り専用のファイルも置き換えられる")
 
 	got, err := os.ReadFile(path)
 	require.NoError(t, err)
 	assert.Equal(t, "new", string(got))
 
+	// 権限は os.WriteFile と同じく umask に従う
+	plain := filepath.Join(dir, "plain")
+	require.NoError(t, os.WriteFile(plain, nil, 0o666))
+	want, err := os.Stat(plain)
+	require.NoError(t, err)
 	info, err := os.Stat(path)
 	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0o644), info.Mode().Perm())
+	assert.Equal(t, want.Mode(), info.Mode())
 }
 
 func Test_Write_FailureLeavesNoTempFile(t *testing.T) {

@@ -17,9 +17,8 @@ import (
 )
 
 const (
-	pitDir         = ".pit"
 	head           = "HEAD"
-	symbolicPrefix = "ref: "
+	symbolicPrefix = "ref:"
 )
 
 // ErrNotFound は、参照がまだないことを表す。
@@ -29,6 +28,18 @@ var (
 	fullHash  = regexp.MustCompile(`^[0-9a-fA-F]{40}$`)
 	shortHash = regexp.MustCompile(`^[0-9a-fA-F]{4,39}$`)
 )
+
+// Store は、1つのリポジトリの参照を読み書きする。
+type Store struct {
+	dir     string // .pit のパス
+	objects *objects.Store
+}
+
+// NewStore は .pit のパス dir にある参照を扱う Store を返す。
+// objects は、短縮ハッシュを完全なハッシュにするときに使う。
+func NewStore(dir string, objects *objects.Store) *Store {
+	return &Store{dir: dir, objects: objects}
+}
 
 // validate は、refs/ の外を指す名前と、Gitが参照に使えない名前を断る。
 func validate(name string) error {
@@ -54,21 +65,27 @@ func validate(name string) error {
 	return nil
 }
 
-func path(name string) string {
-	return filepath.Join(pitDir, filepath.FromSlash(name))
+func (s *Store) path(name string) string {
+	return filepath.Join(s.dir, filepath.FromSlash(name))
 }
 
 // Head は HEAD が指すブランチの名前を返す。
 // HEAD がコミットを直接指しているときは "HEAD" を返す。
-func Head() (string, error) {
-	data, err := os.ReadFile(path(head))
+func (s *Store) Head() (string, error) {
+	data, err := os.ReadFile(s.path(head))
 	if err != nil {
 		return "", err
 	}
-	name, symbolic := strings.CutPrefix(strings.TrimSpace(string(data)), symbolicPrefix)
+	content := strings.TrimSpace(string(data))
+	name, symbolic := strings.CutPrefix(content, symbolicPrefix)
 	if !symbolic {
+		// 壊れた HEAD をコミットの直接指定と取り違えると、更新のときに上書きしてしまう
+		if _, err := hash.Parse(content); err != nil {
+			return "", fmt.Errorf("HEAD is broken: %w", err)
+		}
 		return head, nil
 	}
+	name = strings.TrimSpace(name)
 	if err := validate(name); err != nil {
 		return "", fmt.Errorf("HEAD: %w", err)
 	}
@@ -76,10 +93,10 @@ func Head() (string, error) {
 }
 
 // Read は参照が指すハッシュを返す。参照がなければ ErrNotFound を返す。
-func Read(name string) (hash.SHA1, error) {
+func (s *Store) Read(name string) (hash.SHA1, error) {
 	if name == head {
 		var err error
-		if name, err = Head(); err != nil {
+		if name, err = s.Head(); err != nil {
 			return hash.SHA1{}, err
 		}
 	} else if err := validate(name); err != nil {
@@ -87,14 +104,14 @@ func Read(name string) (hash.SHA1, error) {
 	}
 
 	// refs/heads のようなディレクトリや、refs/heads/main/x も「ない」と扱う
-	info, err := os.Stat(path(name))
+	info, err := os.Stat(s.path(name))
 	if isNotFound(err) || (err == nil && info.IsDir()) {
 		return hash.SHA1{}, fmt.Errorf("%w: %s", ErrNotFound, name)
 	}
 	if err != nil {
 		return hash.SHA1{}, err
 	}
-	data, err := os.ReadFile(path(name))
+	data, err := os.ReadFile(s.path(name))
 	if err != nil {
 		return hash.SHA1{}, err
 	}
@@ -106,9 +123,9 @@ func Read(name string) (hash.SHA1, error) {
 }
 
 // List は .pit/refs にある全参照の名前を返す。
-func List() ([]string, error) {
+func (s *Store) List() ([]string, error) {
 	var names []string
-	root := path("refs")
+	root := s.path("refs")
 	err := filepath.WalkDir(root, func(p string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -117,7 +134,7 @@ func List() ([]string, error) {
 		if entry.IsDir() || strings.HasPrefix(entry.Name(), atomicfile.TempPrefix) {
 			return nil
 		}
-		name, err := filepath.Rel(pitDir, p)
+		name, err := filepath.Rel(s.dir, p)
 		if err != nil {
 			return err
 		}
@@ -128,21 +145,21 @@ func List() ([]string, error) {
 }
 
 // Update は参照を h に向ける。HEAD を渡すと、HEAD が指すブランチを更新する。
-func Update(name string, h hash.SHA1) error {
+func (s *Store) Update(name string, h hash.SHA1) error {
 	if name == head {
 		var err error
-		if name, err = Head(); err != nil {
+		if name, err = s.Head(); err != nil {
 			return err
 		}
 	} else if err := validate(name); err != nil {
 		return err
 	}
-	return atomicfile.Write(path(name), []byte(h.String()+"\n"), 0o644)
+	return atomicfile.Write(s.path(name), []byte(h.String()+"\n"), 0o644)
 }
 
 // Resolve は、完全なハッシュ、参照の名前、短縮ハッシュの順に試して、
 // 完全なハッシュにする。完全なハッシュは、オブジェクトの有無を調べずに返す。
-func Resolve(rev string) (hash.SHA1, error) {
+func (s *Store) Resolve(rev string) (hash.SHA1, error) {
 	if fullHash.MatchString(rev) {
 		return hash.Parse(rev)
 	}
@@ -153,7 +170,7 @@ func Resolve(rev string) (hash.SHA1, error) {
 		if name != head && validate(name) != nil {
 			continue
 		}
-		h, err := Read(name)
+		h, err := s.Read(name)
 		if errors.Is(err, ErrNotFound) {
 			continue
 		}
@@ -161,7 +178,7 @@ func Resolve(rev string) (hash.SHA1, error) {
 	}
 
 	if shortHash.MatchString(rev) {
-		found, err := objects.FindByPrefix(strings.ToLower(rev))
+		found, err := s.objects.FindByPrefix(strings.ToLower(rev))
 		if err != nil {
 			return hash.SHA1{}, err
 		}

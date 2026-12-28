@@ -3,8 +3,7 @@ package cmd
 import (
 	"fmt"
 
-	"github.com/nyasuto/pit/internal/objects"
-	"github.com/nyasuto/pit/internal/refs"
+	"github.com/nyasuto/pit/internal/repo"
 )
 
 // update-ref command
@@ -14,15 +13,19 @@ type UpdateRefCmd struct {
 }
 
 func (cmd *UpdateRefCmd) Run() error {
-	h, err := refs.Resolve(cmd.Commit)
+	r, err := repo.Find(".")
+	if err != nil {
+		return err
+	}
+	h, err := r.Refs.Resolve(cmd.Commit)
 	if err != nil {
 		return err
 	}
 	// 読めないコミットを指すと履歴をたどれなくなるので、先に確かめる
-	if _, err := objects.ReadCommit(h); err != nil {
+	if _, err := r.Objects.ReadCommit(h); err != nil {
 		return err
 	}
-	if err := refs.Update(cmd.Ref, h); err != nil {
+	if err := r.Refs.Update(cmd.Ref, h); err != nil {
 		return fmt.Errorf("failed to update ref: %w", err)
 	}
 	return nil

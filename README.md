@@ -28,10 +28,13 @@ pit/
 │   │   └── main.go          # CLIエントリーポイント
 │   └── *.go                 # 各コマンド
 ├── internal/
+│   ├── repo/                # .pit を探し、保存先をまとめて渡す
+│   │   └── repo.go
 │   ├── objects/             # Git Objects (Blob, Tree, Commit)
 │   │   ├── blob.go
 │   │   ├── tree.go
-│   │   └── commit.go
+│   │   ├── commit.go
+│   │   └── store.go         # .pit/objects の読み書き
 │   ├── refs/                # References (branches, tags)
 │   │   └── refs.go
 │   ├── fsck/                # 保管内容の検査
@@ -163,6 +166,11 @@ pit log --format=tsv -n 20   # プログラム向け: ハッシュ、日時（RF
 pit rev-parse main           # 参照や短縮ハッシュを完全なハッシュにする（なければ0以外で終了）
 pit fsck                     # 壊れた内容や切れたつながりを "ハッシュ<TAB>理由" で表示（あれば0以外で終了）
 ```
+
+git と同じく、サブディレクトリからも使えます。`.pit` は親ディレクトリへさかのぼって探し、
+`write-tree` はどこで実行してもリポジトリ全体を対象にします。リポジトリの外ではエラーになります。
+
+`-m` を複数付けると、空行で区切った段落になります（1つ目が題名、2つ目からが本文）。
 
 作成者は `--author-name` と `--author-email`、または環境変数 `PIT_AUTHOR_NAME` と
 `PIT_AUTHOR_EMAIL` で指定します。省くとログイン名とホスト名を使います。

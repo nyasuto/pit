@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"github.com/nyasuto/pit/internal/objects"
+	"github.com/nyasuto/pit/internal/repo"
 )
 
 // write-tree command
@@ -22,28 +23,28 @@ func (cmd *WriteTreeCmd) Run() error {
 		return err
 	}
 
-	tree, err := buildTreeFromDirectory(".")
+	r, err := repo.Find(".")
+	if err != nil {
+		return err
+	}
+	// どこで実行しても、git と同じくリポジトリ全体を対象にする
+	tree, err := buildTreeFromDirectory(r.Objects, r.Root)
 	if err != nil {
 		return err
 	}
 
 	treeObj := tree.Serialize()
-	_, err = objects.Write(treeObj)
-	if err != nil {
-		return err
+	if err := r.Objects.Write(treeObj); err != nil {
+		return fmt.Errorf("failed to write tree: %w", err)
 	}
-
-	fmt.Println(treeObj.Hash.String())
-
-	return nil
-
+	return printLine(treeObj.Hash)
 }
 
 func shouldIgnore(name string) bool {
-	return name == ".pit" || name == ".git" // シンプルに.pitを無視
+	return name == repo.DirName || name == ".git" // シンプルに.pitを無視
 }
 
-func buildTreeFromDirectory(path string) (*objects.Tree, error) {
+func buildTreeFromDirectory(store *objects.Store, path string) (*objects.Tree, error) {
 	tree := objects.NewTree()
 
 	entries, err := os.ReadDir(path)
@@ -54,7 +55,7 @@ func buildTreeFromDirectory(path string) (*objects.Tree, error) {
 		if shouldIgnore(entry.Name()) {
 			continue // .pitをスキップ
 		}
-		treeEntry, ok, err := writeEntry(filepath.Join(path, entry.Name()), entry)
+		treeEntry, ok, err := writeEntry(store, filepath.Join(path, entry.Name()), entry)
 		if err != nil {
 			return nil, err
 		}
@@ -71,7 +72,7 @@ func buildTreeFromDirectory(path string) (*objects.Tree, error) {
 
 // writeEntry はファイルやディレクトリを保存し、親treeに入れる項目を返す。
 // ソケットなど、Gitが管理しない種類のファイルでは ok が false になる。
-func writeEntry(path string, entry os.DirEntry) (result objects.TreeEntry, ok bool, err error) {
+func writeEntry(store *objects.Store, path string, entry os.DirEntry) (result objects.TreeEntry, ok bool, err error) {
 	info, err := entry.Info()
 	if err != nil {
 		return objects.TreeEntry{}, false, err
@@ -79,12 +80,12 @@ func writeEntry(path string, entry os.DirEntry) (result objects.TreeEntry, ok bo
 
 	if info.IsDir() {
 		// サブディレクトリを再帰処理して、サブtreeとして保存
-		subTree, err := buildTreeFromDirectory(path)
+		subTree, err := buildTreeFromDirectory(store, path)
 		if err != nil {
 			return objects.TreeEntry{}, false, err
 		}
 		subTreeObj := subTree.Serialize()
-		if _, err := objects.Write(subTreeObj); err != nil {
+		if err := store.Write(subTreeObj); err != nil {
 			return objects.TreeEntry{}, false, fmt.Errorf("failed to write tree %q: %w", path, err)
 		}
 		return objects.TreeEntry{Name: entry.Name(), Hash: subTreeObj.Hash, Mode: objects.ModeDir}, true, nil
@@ -114,7 +115,7 @@ func writeEntry(path string, entry os.DirEntry) (result objects.TreeEntry, ok bo
 	}
 
 	blob := objects.NewBlob(data)
-	if _, err := objects.Write(blob); err != nil {
+	if err := store.Write(blob); err != nil {
 		return objects.TreeEntry{}, false, fmt.Errorf("failed to write blob %q: %w", path, err)
 	}
 	return objects.TreeEntry{Name: entry.Name(), Hash: blob.Hash, Mode: mode}, true, nil

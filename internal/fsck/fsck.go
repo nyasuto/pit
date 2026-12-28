@@ -5,7 +5,7 @@ import (
 	"fmt"
 
 	"github.com/nyasuto/pit/internal/objects"
-	"github.com/nyasuto/pit/internal/refs"
+	"github.com/nyasuto/pit/internal/repo"
 	"github.com/nyasuto/pit/pkg/hash"
 )
 
@@ -24,25 +24,27 @@ type link struct {
 }
 
 type checker struct {
+	repo     *repo.Repo
 	types    map[hash.SHA1]objects.ObjectType // 無事だったオブジェクトの種類
 	broken   map[hash.SHA1]bool               // あるけれど壊れているオブジェクト
 	links    []link
 	problems []Problem
 }
 
-// Check は全オブジェクトと全参照を調べる。
+// Check は r の全オブジェクトと全参照を調べる。
 // 問題は Problem として最後まで集め、error は調べられなかったときだけ返す。
-func Check() ([]Problem, error) {
-	hashes, unknown, err := objects.List()
+func Check(r *repo.Repo) ([]Problem, error) {
+	hashes, unknown, err := r.Objects.List()
 	if err != nil {
 		return nil, err
 	}
-	names, err := refs.List()
+	names, err := r.Refs.List()
 	if err != nil {
 		return nil, err
 	}
 
 	c := &checker{
+		repo:   r,
 		types:  make(map[hash.SHA1]objects.ObjectType, len(hashes)),
 		broken: make(map[hash.SHA1]bool),
 	}
@@ -69,7 +71,7 @@ func (c *checker) report(subject, reason string) {
 }
 
 func (c *checker) checkObject(h hash.SHA1) {
-	links, objType, err := inspect(h)
+	links, objType, err := inspect(c.repo.Objects, h)
 	if err != nil {
 		c.broken[h] = true
 		c.report(h.String(), err.Error())
@@ -80,8 +82,8 @@ func (c *checker) checkObject(h hash.SHA1) {
 }
 
 // inspect はオブジェクトの中身を確かめ、そこから指しているものを集める。
-func inspect(h hash.SHA1) ([]link, objects.ObjectType, error) {
-	obj, err := objects.ReadVerified(h)
+func inspect(store *objects.Store, h hash.SHA1) ([]link, objects.ObjectType, error) {
+	obj, err := store.ReadVerified(h)
 	if err != nil {
 		return nil, "", err
 	}
@@ -131,7 +133,7 @@ func (c *checker) target(h hash.SHA1, want objects.ObjectType) string {
 }
 
 func (c *checker) checkRef(name string) {
-	h, err := refs.Read(name)
+	h, err := c.repo.Refs.Read(name)
 	if err != nil {
 		c.report(name, err.Error())
 		return
@@ -143,7 +145,7 @@ func (c *checker) checkRef(name string) {
 
 // checkHead は HEAD を調べる。まだコミットのないブランチを指すのは正常。
 func (c *checker) checkHead() {
-	name, err := refs.Head()
+	name, err := c.repo.Refs.Head()
 	if err != nil {
 		c.report("HEAD", err.Error())
 		return

@@ -5,7 +5,7 @@ import (
 	"compress/zlib"
 	"io"
 	"os"
-	"strings"
+	"path/filepath"
 	"testing"
 
 	"github.com/nyasuto/pit/pkg/hash"
@@ -27,13 +27,10 @@ func Test_WriteBlob(t *testing.T) {
 	// Expected git object path: .git/objects/3f/a0d4...
 	hex := obj.Hash.String()
 
-	name, err := Write(obj)
+	dir := t.TempDir()
+	err := NewStore(dir).Write(obj)
 	assert.NoError(t, err)
-	assert.True(t, strings.HasSuffix(name, "/"+hex[:2]+"/"+hex[2:]), "unexpected object path: %s", name)
-	defer func() {
-		// Cleanup created files/directories (ignore errors)
-		_ = os.Remove(name)
-	}()
+	name := filepath.Join(dir, hex[:2], hex[2:])
 	// Read the stored object (zlib-compressed) and inflate
 	raw, err := os.ReadFile(name)
 	assert.NoError(t, err)
@@ -51,7 +48,7 @@ func Test_WriteBlob(t *testing.T) {
 	assert.Equal(t, "3fa0d4b98289a95a7cd3a45c9545e622718f8d2b", hex)
 	expectedHash, _ := hash.Parse("3fa0d4b98289a95a7cd3a45c9545e622718f8d2b")
 
-	obj, err = Read(name)
+	obj, err = readFile(name)
 	assert.NoError(t, err)
 	assert.Equal(t, ObjectTypeBlob, obj.Type)
 	assert.Equal(t, []byte("blob 13\x00Hello, World\n"), obj.Data)
