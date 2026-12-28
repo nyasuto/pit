@@ -24,8 +24,9 @@ Pitは、Gitの内部構造を学ぶために作る、小さくて可愛いGit�
 ```
 pit/
 ├── cmd/
-│   └── pit/
-│       └── main.go          # CLIエントリーポイント
+│   ├── pit/
+│   │   └── main.go          # CLIエントリーポイント
+│   └── *.go                 # 各コマンド
 ├── internal/
 │   ├── objects/             # Git Objects (Blob, Tree, Commit)
 │   │   ├── blob.go
@@ -33,10 +34,12 @@ pit/
 │   │   └── commit.go
 │   ├── refs/                # References (branches, tags)
 │   │   └── refs.go
-│   ├── index/               # Staging area
-│   │   └── index.go
-│   └── storage/             # Object storage (.git/objects)
-│       └── storage.go
+│   ├── fsck/                # 保管内容の検査
+│   │   └── fsck.go
+│   ├── atomicfile/          # 途中で落ちても壊れない書き込み
+│   │   └── atomicfile.go
+│   └── index/               # Staging area（予定）
+│       └── index.go
 ├── pkg/
 │   ├── hash/                # SHA-1 hashing
 │   │   └── sha.go
@@ -69,10 +72,13 @@ pit cat-file <hash>       # オブジェクトの内容を表示
 ### Phase 2: Basic Commands（基本コマンド）🛠️
 **目標**: 最小限のGit操作を可能に
 
-- [ ] `pit init` - リポジトリ初期化
+- [x] `pit init` - リポジトリ初期化
+- [x] `pit write-tree` - 今のディレクトリをTree Objectとして保存
+- [x] `pit commit-tree` / `pit update-ref` / `pit rev-parse` - 手動でのコミットと参照の操作
+- [x] `pit log` - コミット履歴表示
+- [x] `pit fsck` - 保管内容の検査
 - [ ] `pit add` - ステージングエリアに追加
 - [ ] `pit commit` - コミット作成
-- [ ] `pit log` - コミット履歴表示
 - [ ] `pit status` - 現在の状態表示
 
 **この時点で**: 基本的なバージョン管理が可能に！
@@ -142,9 +148,30 @@ go build -o pit cmd/pit/main.go
 ./pit init my-repo
 cd my-repo
 echo "Hello, Pit!" > hello.txt
-../pit add hello.txt
-../pit commit -m "First commit with Pit!"
+../pit cat-file -p $(../pit hash-object -w hello.txt)
 ```
+
+### 履歴を作る
+
+`pit add` と `pit commit` はまだないので、今のディレクトリ全体を手動でコミットします。
+
+```bash
+# 最初のコミットには親がない
+C=$(pit commit-tree $(pit write-tree) -m "最初の記事")
+pit update-ref refs/heads/main $C
+
+# 2つ目からは -p で親を指定する
+C=$(pit commit-tree $(pit write-tree) -p main -m "速報: よろず商店が復旧")
+pit update-ref refs/heads/main $C
+
+pit log                      # 履歴を表示
+pit log --format=tsv -n 20   # プログラム向け: ハッシュ、日時（RFC 3339）、題名をタブ区切りで
+pit rev-parse main           # 参照や短縮ハッシュを完全なハッシュにする（なければ0以外で終了）
+pit fsck                     # 壊れた内容や切れたつながりを "ハッシュ<TAB>理由" で表示（あれば0以外で終了）
+```
+
+作成者は `--author-name` と `--author-email`、または環境変数 `PIT_AUTHOR_NAME` と
+`PIT_AUTHOR_EMAIL` で指定します。省くとログイン名とホスト名を使います。
 
 ## 🧪 テスト
 
@@ -164,7 +191,7 @@ go test -bench=. ./...
 | Phase | 状態 | 進捗 |
 |-------|------|------|
 | Phase 1: Core Objects | ✅ 完了 | 100% |
-| Phase 2: Basic Commands | ⏳ 待機中 | 0% |
+| Phase 2: Basic Commands | 🚧 進行中 | 70% |
 | Phase 3: Branches | ⏳ 待機中 | 0% |
 | Phase 4: Diff & Merge | ⏳ 待機中 | 0% |
 | Phase 5: Remote | ⏳ 待機中 | 0% |
@@ -205,7 +232,7 @@ Git（ギット）の内部を掘り下げる「穴（Pit）」のように、�
 
 ---
 
-**現在のステータス**: ✅ Phase 1 完了！Phase 2 開始準備中...
+**現在のステータス**: ✅ Phase 1 完了！Phase 2 進行中
 
 ```go
 // 完成したコア機能
@@ -215,4 +242,4 @@ Git（ギット）の内部を掘り下げる「穴（Pit）」のように、�
 ✅ 全テスト成功、Git仕様準拠、互換性確保
 ```
 
-*Last Updated: 2025-08-15*
+*Last Updated: 2026-12-28*
