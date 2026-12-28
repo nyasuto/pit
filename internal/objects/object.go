@@ -127,6 +127,47 @@ func ReadFromHash(hashString string) (obj object, err error) {
 	return Read(path)
 }
 
+// ReadVerified は h のオブジェクトを読み、内容のハッシュが h と合うことも確かめる。
+func ReadVerified(h hash.SHA1) (object, error) {
+	obj, err := ReadFromHash(h.String())
+	if errors.Is(err, fs.ErrNotExist) {
+		return object{}, fmt.Errorf("object %s does not exist", h)
+	}
+	if err != nil {
+		return object{}, fmt.Errorf("object %s is broken: %w", h, err)
+	}
+	if obj.Hash != h {
+		return object{}, fmt.Errorf("object %s is broken: content hashes to %s", h, obj.Hash)
+	}
+	return obj, nil
+}
+
+// FindByPrefix は、ハッシュが prefix（小文字の16進数で2文字以上）で始まるオブジェクトを探す。
+func FindByPrefix(prefix string) ([]hash.SHA1, error) {
+	if len(prefix) < 2 {
+		return nil, fmt.Errorf("hash prefix %q is too short", prefix)
+	}
+	entries, err := os.ReadDir(filepath.Join(gitObjectsDir, prefix[:2]))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var found []hash.SHA1
+	for _, entry := range entries {
+		name := prefix[:2] + entry.Name()
+		if !strings.HasPrefix(name, prefix) {
+			continue
+		}
+		// 書き込み途中の一時ファイルなど、ハッシュでない名前は無視する
+		if h, err := hash.Parse(name); err == nil {
+			found = append(found, h)
+		}
+	}
+	return found, nil
+}
+
 func Read(path string) (object, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
