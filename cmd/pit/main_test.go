@@ -43,12 +43,17 @@ func newRepo(t *testing.T) *repo {
 	return r
 }
 
-func (r *repo) run(args ...string) result {
-	r.t.Helper()
+func (r *repo) command(args ...string) *exec.Cmd {
 	cmd := exec.Command(os.Args[0], args...)
 	cmd.Dir = r.dir
 	cmd.Env = append(os.Environ(), runAsPitEnv+"=1")
 	cmd.Env = append(cmd.Env, r.env...)
+	return cmd
+}
+
+func (r *repo) run(args ...string) result {
+	r.t.Helper()
+	cmd := r.command(args...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
@@ -86,6 +91,9 @@ func (r *repo) write(name, content string) {
 func (r *repo) git(args ...string) string {
 	r.t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
+		if os.Getenv("CI") != "" {
+			r.t.Fatal("CI では git との照合を飛ばさない")
+		}
 		r.t.Skip("git がないので照合を飛ばす")
 	}
 	cmd := exec.Command("git", args...)
