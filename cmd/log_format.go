@@ -15,6 +15,12 @@ const (
 	logFormatOneline = "oneline"
 )
 
+// logFormat は --format の値を読み取った結果。
+type logFormat struct {
+	commit       formatter
+	blankBetween bool // コミットの間に空行を入れる
+}
+
 // formatter は、コミット1つ分の出力を返す。
 type formatter func(h hash.SHA1, commit *objects.Commit) string
 
@@ -25,7 +31,7 @@ var placeholders = []struct {
 }{
 	{"H", func(h hash.SHA1, _ *objects.Commit) string { return h.String() }},
 	{"h", func(h hash.SHA1, _ *objects.Commit) string { return h.Short(7) }},
-	{"an", func(_ hash.SHA1, c *objects.Commit) string { return c.Author.Name }},
+	{"an", func(_ hash.SHA1, c *objects.Commit) string { return c.Author.DisplayName() }},
 	{"ae", func(_ hash.SHA1, c *objects.Commit) string { return c.Author.Email }},
 	{"aI", func(_ hash.SHA1, c *objects.Commit) string { return c.Author.ISODate() }},
 	{"s", func(_ hash.SHA1, c *objects.Commit) string { return c.Subject() }},
@@ -33,14 +39,16 @@ var placeholders = []struct {
 
 // parseLogFormat は --format の値を読み取る。
 // 知らない項目は、git のようにそのまま出さずにエラーにする。対応していないことに気づけるように。
-func parseLogFormat(format string) (formatter, error) {
+func parseLogFormat(format string) (logFormat, error) {
 	switch {
 	case format == logFormatMedium:
-		return formatMedium, nil
+		return logFormat{commit: formatMedium, blankBetween: true}, nil
 	case format == logFormatOneline:
 		return parseLogFormat("%H %s")
-	case !strings.Contains(format, "%"), strings.HasPrefix(format, "format:"), strings.HasPrefix(format, "tformat:"):
-		return nil, fmt.Errorf("unknown log format %q", format)
+	case !strings.Contains(format, "%"),
+		// git では、続きの項目の区切り方を選ぶ書き方。文字として出さないように断る
+		strings.HasPrefix(format, "format:"), strings.HasPrefix(format, "tformat:"):
+		return logFormat{}, fmt.Errorf("unknown log format %q: use medium, oneline or placeholders like '%%H %%s'", format)
 	}
 
 	var parts []formatter
@@ -52,20 +60,20 @@ func parseLogFormat(format string) (formatter, error) {
 	for found {
 		value, after, err := parsePlaceholder(rest)
 		if err != nil {
-			return nil, err
+			return logFormat{}, err
 		}
 		parts = append(parts, value)
 		text, rest, found = strings.Cut(after, "%")
 		literal(text)
 	}
 	literal("\n")
-	return func(h hash.SHA1, commit *objects.Commit) string {
+	return logFormat{commit: func(h hash.SHA1, commit *objects.Commit) string {
 		var b strings.Builder
 		for _, part := range parts {
 			b.WriteString(part(h, commit))
 		}
 		return b.String()
-	}, nil
+	}}, nil
 }
 
 // parsePlaceholder は、"%" の後ろから項目を1つ読み取り、残りと一緒に返す。
@@ -102,10 +110,17 @@ func formatMedium(h hash.SHA1, commit *objects.Commit) string {
 		}
 		b.WriteByte('\n')
 	}
-	fmt.Fprintf(&b, "Author: %s <%s>\n", commit.Author.Name, commit.Author.Email)
+	fmt.Fprintf(&b, "Author: %s <%s>\n", commit.Author.DisplayName(), commit.Author.Email)
 	fmt.Fprintf(&b, "Date:   %s\n", commit.Author.Date())
-	if lines := commit.MessageLines(); len(lines) > 0 {
-		fmt.Fprintf(&b, "\n    %s\n", strings.Join(lines, "\n    "))
+	first := true
+	for line := range commit.MessageLines() {
+		if first {
+			b.WriteByte('\n')
+			first = false
+		}
+		b.WriteString("    ")
+		b.WriteString(line)
+		b.WriteByte('\n')
 	}
 	return b.String()
 }

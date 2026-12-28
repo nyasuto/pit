@@ -3,11 +3,13 @@ package objects
 import (
 	"bytes"
 	"compress/zlib"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nyasuto/pit/pkg/hash"
 	"github.com/stretchr/testify/assert"
@@ -43,6 +45,7 @@ func Test_Store_BrokenFile(t *testing.T) {
 		{"後ろに別のデータが続く", append(bytes.Clone(good), good...)},
 		{"ヘッダーがない", compress(t, []byte("hello"))},
 		{"ヘッダーが長すぎる", compress(t, bytes.Repeat([]byte("x"), 1<<20))},
+		{"知らない種類", compress(t, []byte("\x1b[31m 5\x00hello"))},
 		{"長さがない", compress(t, []byte("blob\x00hello"))},
 		{"長さが数でない", compress(t, []byte("blob x\x00hello"))},
 		{"長さに符号がある", compress(t, []byte("blob +5\x00hello"))},
@@ -60,7 +63,8 @@ func Test_Store_BrokenFile(t *testing.T) {
 			require.NoError(t, os.WriteFile(s.path(obj.Hash), tt.file, 0o444))
 
 			_, err := s.ReadUnverified(obj.Hash)
-			assert.Error(t, err)
+			require.Error(t, err)
+			assert.NotContains(t, err.Error(), "\x1b", "端末の制御文字をそのまま出さない")
 			require.NoError(t, s.Write(obj))
 			got, err := s.ReadVerified(obj.Hash)
 			require.NoError(t, err)
@@ -71,7 +75,7 @@ func Test_Store_BrokenFile(t *testing.T) {
 
 // 小さなファイルでも、展開すると巨大になることがある。
 func Test_Store_StopsAtDeclaredSize(t *testing.T) {
-	const size = 200 << 20
+	const size = 50 << 20
 	var buf bytes.Buffer
 	zw := zlib.NewWriter(&buf)
 	_, err := zw.Write([]byte("blob 5\x00"))
@@ -119,4 +123,32 @@ func Test_FindByPrefix(t *testing.T) {
 	}
 	_, err := s.FindByPrefix("a")
 	assert.Error(t, err)
+}
+
+// 受け取った小さなファイルに、改行だけの巨大なメッセージが入っていることがある。
+func Test_Commit_MessageOfNewlines(t *testing.T) {
+	const size = 20 << 20
+	commit := &Commit{Message: strings.Repeat("\n", size)}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	assert.Empty(t, commit.Subject())
+	for range commit.MessageLines() {
+		t.Fatal("空行しかない")
+	}
+	runtime.ReadMemStats(&after)
+	assert.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(size), "行ごとにメモリを使わない")
+}
+
+func Test_ParseTree_ManyEntries(t *testing.T) {
+	var buf bytes.Buffer
+	h := hash.Hash([]byte("x"))
+	const count = 200_000
+	for i := range count {
+		fmt.Fprintf(&buf, "100644 %07d\x00%s", i, h.Bytes())
+	}
+	start := time.Now()
+	tree, err := ParseTree(buf.Bytes())
+	require.NoError(t, err)
+	assert.Len(t, tree.Entries, count)
+	assert.Less(t, time.Since(start), 5*time.Second, "項目の数に比例する時間で終わる")
 }

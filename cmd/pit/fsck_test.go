@@ -98,7 +98,7 @@ func Test_Fsck_Problems(t *testing.T) {
 		{
 			name: "コミットの指すtreeと親が別の種類",
 			damage: func(r *repo, blob, _ string) {
-				r.commitObject("tree " + blob + "\nparent " + blob + "\nauthor A <a@x> 1 +0000\ncommitter A <a@x> 1 +0000\n\nm\n")
+				r.object("commit", "tree "+blob+"\nparent "+blob+"\nauthor A <a@x> 1 +0000\ncommitter A <a@x> 1 +0000\n\nm\n")
 			},
 			want: func(blob, _ string) []string {
 				return []string{"\ttree: " + blob + " is a blob, not a tree", "\tparent: " + blob + " is a blob, not a commit"}
@@ -106,14 +106,13 @@ func Test_Fsck_Problems(t *testing.T) {
 		},
 		{
 			name:   "コミットの形が壊れている",
-			damage: func(r *repo, _, _ string) { r.commitObject("tree x\n\nm\n") },
+			damage: func(r *repo, _, _ string) { r.object("commit", "tree x\n\nm\n") },
 			want:   func(_, _ string) []string { return []string{"\tinvalid commit: "} },
 		},
 		{
 			name: "treeの項目が別の種類",
 			damage: func(r *repo, _, commit string) {
-				r.write("tree", "100644 a\x00"+hashBytes(r.t, commit))
-				r.git("--git-dir=.pit", "hash-object", "-t", "tree", "-w", "--literally", "tree")
+				r.object("tree", "100644 a\x00"+hashBytes(r.t, commit))
 			},
 			want: func(_, commit string) []string {
 				return []string{"\tentry \"a\": " + commit + " is a commit, not a blob"}
@@ -122,18 +121,27 @@ func Test_Fsck_Problems(t *testing.T) {
 		{
 			name: "treeの形が壊れている",
 			damage: func(r *repo, _, _ string) {
-				r.write("tree", "100644 a")
-				r.git("--git-dir=.pit", "hash-object", "-t", "tree", "-w", "--literally", "tree")
+				r.object("tree", "100644 a")
 			},
 			want: func(_, _ string) []string { return []string{"\tinvalid tree: "} },
 		},
 		{
+			name: "時差が数字4桁でない",
+			damage: func(r *repo, _, commit string) {
+				tree := strings.Fields(r.ok("cat-file", "-p", commit))[1]
+				r.object("commit", "tree "+tree+"\nauthor A <a@x> 1 +051800\ncommitter A <a@x> 1 +0000\n\nm\n")
+				r.object("commit", "tree "+tree+"\nauthor A <a@x> 1 +0000\ncommitter A <a@x> 1 +9\n\nm\n")
+			},
+			want: func(_, _ string) []string {
+				return []string{"\tauthor time zone \"+051800\"", "\tcommitter time zone \"+9\""}
+			},
+		},
+		{
 			name: "知らない種類のオブジェクト",
 			damage: func(r *repo, _, _ string) {
-				r.write("new", "x")
-				r.git("--git-dir=.pit", "hash-object", "-t", "future", "-w", "--literally", "new")
+				r.object("future", "x")
 			},
-			want: func(_, _ string) []string { return []string{"\tunknown object type \"future\""} },
+			want: func(_, _ string) []string { return []string{"unknown object type \"future\""} },
 		},
 		{
 			name: "オブジェクトの後ろに余計なデータがある",
@@ -180,6 +188,26 @@ func hashBytes(t *testing.T, h string) string {
 	data, err := hex.DecodeString(h)
 	require.NoError(t, err)
 	return string(data)
+}
+
+// 古い git が作った形や、ここにないものを指すサブモジュールも、git と同じく正常とする。
+func Test_Fsck_AcceptsWhatGitAccepts(t *testing.T) {
+	r, first, _ := twoCommitRepo(t)
+	r.write("same.md", "最初の内容\n")
+	blob, tree := r.ok("hash-object", "same.md"), r.ok("write-tree")
+	r.object("tree", "100664 old\x00"+hashBytes(t, blob)+"160000 sub\x00"+hashBytes(t, strings.Repeat("1", 40)))
+	r.object("tree", "40755 dir\x00"+hashBytes(t, tree))
+	r.object("commit", "tree "+tree+"\nparent "+first+"\nauthor A <a@x> 1 +2500\ncommitter A <a@x> 1 -0000\n\nm\n")
+	r.git("--git-dir=.pit", "fsck")
+	assert.Empty(t, r.ok("fsck"))
+}
+
+func Test_Fsck_ReportsBrokenObjectOnce(t *testing.T) {
+	r, _, _ := twoCommitRepo(t)
+	r.write("same.md", "最初の内容\n")
+	blob := r.ok("hash-object", "same.md")
+	r.replaceObject(blob, nil)
+	assert.Equal(t, 1, strings.Count("\n"+r.run("fsck").stdout, "\n"+blob+"\t"))
 }
 
 func Test_Fsck_OutsideRepository(t *testing.T) {

@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"compress/zlib"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -9,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nyasuto/pit/pkg/hash"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -155,6 +158,22 @@ func (r *repo) git(args ...string) string {
 	out, err := cmd.CombinedOutput()
 	require.NoError(r.t, err, "git %v: %s", args, out)
 	return strings.TrimSuffix(string(out), "\n")
+}
+
+// object は、pit や git では作れない形のものも含めて、オブジェクトをそのまま保存する。
+// git hash-object --literally は、新しい git では知らない種類を作れないので使わない。
+func (r *repo) object(objType, content string) string {
+	r.t.Helper()
+	data := fmt.Appendf(nil, "%s %d\x00%s", objType, len(content), content)
+	h := hash.Hash(data).String()
+	var buf bytes.Buffer
+	zw := zlib.NewWriter(&buf)
+	_, err := zw.Write(data)
+	require.NoError(r.t, err)
+	require.NoError(r.t, zw.Close())
+	require.NoError(r.t, os.MkdirAll(filepath.Dir(r.objectPath(h)), 0o755))
+	require.NoError(r.t, os.WriteFile(r.objectPath(h), buf.Bytes(), 0o444))
+	return h
 }
 
 func (r *repo) objectPath(hash string) string {

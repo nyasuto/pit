@@ -112,12 +112,18 @@ func Test_Resolve_Precedence(t *testing.T) {
 	s, first, second := setup(t)
 	require.NoError(t, s.Update("refs/heads/same", first))
 	require.NoError(t, s.Update("refs/tags/same", second))
+	require.NoError(t, s.Update("refs/tags/heads/same", second))
+	require.NoError(t, s.Update("refs/tags/refs/heads/same", second))
+	require.NoError(t, s.Update("refs/heads/main", first))
+	require.NoError(t, s.Update("refs/heads/HEAD", second))
 	require.NoError(t, s.Update("refs/heads/"+first.Short(7), second))
 	require.NoError(t, s.Update("refs/heads/"+first.String(), second))
 
 	for rev, want := range map[string]hash.SHA1{
 		"same":                           second, // ブランチよりタグ
-		"heads/same":                     first,
+		"heads/same":                     first,  // refs/ を補うのが、refs/tags/ を補うより先
+		"refs/heads/same":                first,  // そのままの名前が最初
+		"HEAD":                           first,
 		first.Short(7):                   second, // 短縮ハッシュより参照
 		first.String():                   first,  // 参照より完全なハッシュ
 		strings.ToUpper(first.Short(8)):  first,

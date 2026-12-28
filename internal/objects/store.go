@@ -170,7 +170,8 @@ func (s *Store) checkPacks() error {
 	return nil
 }
 
-// Has は、h のオブジェクトがあるかを返す。中身は確かめない。
+// Has は、h のオブジェクトが1つのファイルとしてあるかを返す。中身は確かめない。
+// packfile の中は見ない。権限などで確かめられないときも false になる。
 func (s *Store) Has(h hash.SHA1) bool {
 	_, err := os.Stat(s.path(h))
 	return err == nil
@@ -257,6 +258,10 @@ func inflate(r io.Reader, w io.Writer) (ObjectType, hash.SHA1, error) {
 	if err != nil || size < 0 || strconv.FormatInt(size, 10) != sizeText {
 		return "", hash.SHA1{}, fmt.Errorf("invalid object: header %q", header)
 	}
+	objType := ObjectType(typeName)
+	if !objType.known() {
+		return "", hash.SHA1{}, fmt.Errorf("unknown object type %q", typeName)
+	}
 	if _, err := w.Write(header); err != nil {
 		return "", hash.SHA1{}, err
 	}
@@ -276,5 +281,5 @@ func inflate(r io.Reader, w io.Writer) (ObjectType, hash.SHA1, error) {
 	if _, err := src.ReadByte(); !errors.Is(err, io.EOF) {
 		return "", hash.SHA1{}, errors.New("invalid object: garbage at the end")
 	}
-	return ObjectType(typeName), hasher.Sum(), nil
+	return objType, hasher.Sum(), nil
 }

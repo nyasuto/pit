@@ -59,7 +59,7 @@ func NewTree() *Tree {
 	}
 }
 
-func (t *Tree) AddEntry(entry TreeEntry) error {
+func (entry TreeEntry) validate() error {
 	if entry.Name == "" {
 		return fmt.Errorf("entry name cannot be empty")
 	}
@@ -68,6 +68,13 @@ func (t *Tree) AddEntry(entry TreeEntry) error {
 	}
 	if entry.Mode == 0 {
 		return fmt.Errorf("entry mode cannot be zero")
+	}
+	return nil
+}
+
+func (t *Tree) AddEntry(entry TreeEntry) error {
+	if err := entry.validate(); err != nil {
+		return err
 	}
 	// Check for duplicate entries
 	_, find := t.FindEntry(entry.Name)
@@ -109,6 +116,8 @@ func (t *Tree) Serialize() object {
 // ParseTree は Serialize の逆で、ヘッダーを除いたtreeの中身を読み取る。
 func ParseTree(content []byte) (*Tree, error) {
 	tree := NewTree()
+	// AddEntry は足すたびに全部と比べるので、項目の多い tree では時間がかかりすぎる
+	seen := map[string]bool{}
 	for len(content) > 0 {
 		// "モード 名前\0ハッシュ（20バイト）" の繰り返し
 		modeText, rest, ok := bytes.Cut(content, []byte(" "))
@@ -127,9 +136,15 @@ func ParseTree(content []byte) (*Tree, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := tree.AddEntry(TreeEntry{Name: string(name), Hash: h, Mode: ObjectMode(mode)}); err != nil {
+		entry := TreeEntry{Name: string(name), Hash: h, Mode: ObjectMode(mode)}
+		if err := entry.validate(); err != nil {
 			return nil, fmt.Errorf("invalid tree: %w", err)
 		}
+		if seen[entry.Name] {
+			return nil, fmt.Errorf("invalid tree: entry %q is duplicated", entry.Name)
+		}
+		seen[entry.Name] = true
+		tree.Entries = append(tree.Entries, entry)
 		content = rest[len(hash.SHA1{}):]
 	}
 	return tree, nil

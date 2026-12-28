@@ -66,8 +66,7 @@ func Test_Log_ManyParents(t *testing.T) {
 	// 圧縮すると小さいので、受け取ったリポジトリに紛れていても気づけない
 	content := "tree " + tree + "\n" + strings.Repeat("parent "+commits["base"]+"\n", 200_000) +
 		"author A <a@example.com> 1 +0000\ncommitter A <a@example.com> 1 +0000\n\nm\n"
-	r.write("commit", content)
-	h := r.git("--git-dir=.pit", "hash-object", "-t", "commit", "-w", "--literally", "commit")
+	h := r.object("commit", content)
 
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -79,8 +78,7 @@ func Test_Log_ManyParents(t *testing.T) {
 
 func Test_Log_CommitWithoutMessage(t *testing.T) {
 	r, tree, commits := mergeRepo(t)
-	r.write("commit", "tree "+tree+"\nparent "+commits["base"]+"\nauthor A <a@example.com> 1 +0000\ncommitter A <a@example.com> 600 +0000\n")
-	h := r.git("--git-dir=.pit", "hash-object", "-t", "commit", "-w", "commit")
+	h := r.object("commit", "tree "+tree+"\nparent "+commits["base"]+"\nauthor A <a@example.com> 1 +0000\ncommitter A <a@example.com> 600 +0000\n")
 	assert.Equal(t, r.git("--git-dir=.pit", "log", h), r.ok("log", h))
 	assert.Empty(t, r.ok("fsck"))
 }
@@ -116,8 +114,7 @@ func Test_Fsck_MergeAndTags(t *testing.T) {
 	assert.Equal(t, "refs/tags/lost\tobject "+strings.Repeat("1", 40)+" is missing", strings.TrimSpace(r.run("fsck").stdout))
 	require.NoError(t, os.Remove(filepath.Join(r.dir, ".pit/refs/tags/lost")))
 
-	r.write("tag", "object "+commits["merge"]+"\ntype commit\n")
-	cut := r.git("--git-dir=.pit", "hash-object", "-t", "tag", "-w", "--literally", "tag")
+	cut := r.object("tag", "object "+commits["merge"]+"\ntype commit\n")
 	assert.Equal(t, cut+"\tinvalid tag: no tag name", strings.TrimSpace(r.run("fsck").stdout))
 	require.NoError(t, os.Remove(r.objectPath(cut)))
 

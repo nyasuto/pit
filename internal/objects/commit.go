@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"slices"
+	"iter"
 	"strings"
 
 	"github.com/nyasuto/pit/pkg/hash"
@@ -81,30 +81,59 @@ func (c *Commit) Validate() error {
 	return nil
 }
 
-// Subject は、メッセージの最初の段落を1行にして返す。git log の %s と同じ。
-func (c *Commit) Subject() string {
-	lines := c.MessageLines()
-	if end := slices.Index(lines, ""); end >= 0 {
-		lines = lines[:end]
+// ValidateTimeZones は、author と committer の時差が git fsck の認める形かを調べる。
+// ほかの桁数の時差も log では表示するので、ParseCommit ではエラーにしない。
+func (c *Commit) ValidateTimeZones() error {
+	if err := c.Author.validateTimeZone(); err != nil {
+		return fmt.Errorf("author %w", err)
 	}
-	return strings.Join(lines, " ")
+	if err := c.Committer.validateTimeZone(); err != nil {
+		return fmt.Errorf("committer %w", err)
+	}
+	return nil
 }
 
-// MessageLines は、git log と同じく、各行の終わりの空白と、前後の空行を除いたメッセージを返す。
-// 全角の空白は git と同じく除かない。
-func (c *Commit) MessageLines() []string {
-	var lines []string
-	for _, line := range strings.Split(c.Message, "\n") {
-		line = strings.TrimRight(line, " \t\r")
-		if line == "" && len(lines) == 0 {
-			continue
+// Subject は、メッセージの最初の段落を1行にして返す。git log の %s と同じ。
+func (c *Commit) Subject() string {
+	var b strings.Builder
+	for line := range c.MessageLines() {
+		if line == "" {
+			break
 		}
-		lines = append(lines, line)
+		if b.Len() > 0 {
+			b.WriteByte(' ')
+		}
+		b.WriteString(line)
 	}
-	for len(lines) > 0 && lines[len(lines)-1] == "" {
-		lines = lines[:len(lines)-1]
+	return b.String()
+}
+
+// MessageLines は、git log と同じ形に整えたメッセージを、1行ずつ渡す。
+// 各行の終わりの空白と、前後の空行を除き、NUL があればそこで終わる。全角の空白は除かない。
+// encoding ヘッダーがあっても、git と違って UTF-8 には変換しない。
+// 改行だけの巨大なメッセージでもメモリを使わないように、スライスにはしない。
+func (c *Commit) MessageLines() iter.Seq[string] {
+	return func(yield func(string) bool) {
+		message, _, _ := strings.Cut(c.Message, "\x00")
+		started := false
+		blanks := 0 // まだ渡していない空行。後ろに行が続くときだけ渡す
+		for line := range strings.SplitSeq(message, "\n") {
+			line = strings.TrimRight(line, " \t\r")
+			if line == "" {
+				blanks++
+				continue
+			}
+			for ; blanks > 0; blanks-- {
+				if started && !yield("") {
+					return
+				}
+			}
+			started = true
+			if !yield(line) {
+				return
+			}
+		}
 	}
-	return lines
 }
 
 // cutHeader は、コミットや注釈付きタグの中身を、ヘッダーの行とメッセージに分ける。

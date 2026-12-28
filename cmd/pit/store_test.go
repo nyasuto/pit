@@ -72,12 +72,17 @@ func Test_WriteTree_OnlyEmptyDirectories(t *testing.T) {
 
 func Test_CatFile_Tree_MatchesGit(t *testing.T) {
 	r := newRepo(t)
-	for _, name := range []string{"a.txt", "日本語.md", "空白 1", `引用"符`, `back\slash`, "タブ\t", "改行\n", "bell\a\x01\x7f", "\xff\xfe", "dir/a"} {
+	for _, name := range []string{"a.txt", "日本語.md", "空白 1", `引用"符`, `back\slash`, "タブ\t", "改行\n", "bell\a\b\v\f\r\x01\x7f", "\xff\xfe", "dir/a"} {
 		r.write(name, "x")
 	}
 	require.NoError(t, os.Symlink("a.txt", filepath.Join(r.dir, "link")))
 	tree := r.ok("write-tree")
 	assert.Equal(t, r.git("--git-dir=.pit", "cat-file", "-p", tree), r.ok("cat-file", "-p", tree))
+
+	// 古い git などが作った、今は使わないモード
+	entry := hashBytes(t, r.ok("hash-object", "a.txt"))
+	odd := r.object("tree", "100664 a\x00"+entry+"100700 b\x00"+entry+"100640 c\x00"+entry+"100611 g\x00"+entry+"40755 d\x00"+hashBytes(t, tree)+"160000 e\x00"+entry+"120777 f\x00"+entry)
+	assert.Equal(t, r.git("--git-dir=.pit", "cat-file", "-p", odd), r.ok("cat-file", "-p", odd))
 }
 
 func Test_WriteTree_ReportsUnreadableFile(t *testing.T) {

@@ -70,7 +70,9 @@ func Check(r *repo.Repo) ([]Problem, error) {
 		c.checkRef(name)
 	}
 	c.checkHead()
-	// 調べている間にも links は増えるので、range は使わない
+	// links をたどるのは必ず最後にする。target を呼ぶ検査（上の参照の検査など）は、
+	// 新しく見つけたオブジェクトの続きを links に足すので、後に回すとその先を見逃す。
+	// ここでも増えるので、range は使わない。
 	for i := 0; i < len(c.links); i++ {
 		l := c.links[i]
 		if reason := c.target(l.to, l.want); reason != "" {
@@ -111,7 +113,7 @@ func inspect(store *objects.Store, h hash.SHA1) ([]link, objects.ObjectType, err
 			return nil, "", err
 		}
 		for _, entry := range tree.Entries {
-			if entry.Mode == objects.ModeSubmodule {
+			if entry.Mode.Canonical() == objects.ModeSubmodule {
 				continue // 別のリポジトリのコミットなので、ここにはない
 			}
 			links = append(links, link{h, entry.Hash, entry.Mode.ObjectType(), fmt.Sprintf("entry %q", entry.Name)})
@@ -119,6 +121,9 @@ func inspect(store *objects.Store, h hash.SHA1) ([]link, objects.ObjectType, err
 	case objects.ObjectTypeCommit:
 		commit, err := objects.ParseCommit(obj.Content())
 		if err != nil {
+			return nil, "", err
+		}
+		if err := commit.ValidateTimeZones(); err != nil {
 			return nil, "", err
 		}
 		links = append(links, link{h, commit.Tree, objects.ObjectTypeTree, "tree"})
@@ -132,7 +137,8 @@ func inspect(store *objects.Store, h hash.SHA1) ([]link, objects.ObjectType, err
 		}
 		links = append(links, link{h, target, targetType, "object"})
 	default:
-		return nil, "", fmt.Errorf("unknown object type %q", obj.Type)
+		// 知らない種類は読み取るところで断るので、種類を足したときにここへ来る
+		return nil, "", fmt.Errorf("object type %q cannot be checked", obj.Type)
 	}
 	return links, obj.Type, nil
 }
