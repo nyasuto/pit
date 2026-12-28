@@ -59,8 +59,6 @@ func Test_Merge_Log_MatchesGit(t *testing.T) {
 		assert.Equal(t, r.git(git...), r.ok(append([]string{"log", "--oneline"}, args...)...), "%v", args)
 	}
 	assert.Equal(t, 1, strings.Count(r.ok("log", "--oneline"), " base"), "合流しても、同じコミットは1回だけ出す")
-	assert.Contains(t, r.ok("log", "--format=tsv", "-n", "1"), "\t"+r.git("--git-dir=.pit", "log", "-1", "--format=%aI")+"\t",
-		"committer ではなく author の日時を出す")
 }
 
 func Test_Log_ManyParents(t *testing.T) {

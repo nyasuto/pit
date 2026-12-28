@@ -70,36 +70,45 @@ func WriteTree(store *objects.Store, dir string) (hash.SHA1, error) {
 		return hash.SHA1{}, err
 	}
 	defer func() { _ = root.Close() }() // 読むだけなので、閉じるときのエラーは結果に関係ない
-	return writeTree(store, root)
+	tree, err := saveEntries(store, root)
+	if err != nil {
+		return hash.SHA1{}, err
+	}
+	return saveTree(store, tree, dir)
 }
 
-func writeTree(store *objects.Store, dir *os.Root) (hash.SHA1, error) {
+// saveEntries は dir の中にあるものをすべて保存し、それを並べた、まだ保存していない tree を返す。
+func saveEntries(store *objects.Store, dir *os.Root) (*objects.Tree, error) {
 	names, err := readDir(dir)
 	if err != nil {
-		return hash.SHA1{}, fmt.Errorf("failed to read %q: %w", dir.Name(), err)
+		return nil, fmt.Errorf("failed to read %q: %w", dir.Name(), err)
 	}
 	tree := objects.NewTree()
 	for _, name := range names {
 		entry, ok, err := writeEntry(store, dir, name)
 		if err != nil {
-			return hash.SHA1{}, err
+			return nil, err
 		}
 		if !ok {
 			continue
 		}
 		if err := tree.AddEntry(entry); err != nil {
-			return hash.SHA1{}, fmt.Errorf("failed to add %q: %w", filepath.Join(dir.Name(), name), err)
+			return nil, fmt.Errorf("failed to add %q: %w", filepath.Join(dir.Name(), name), err)
 		}
 	}
+	return tree, nil
+}
 
+func saveTree(store *objects.Store, tree *objects.Tree, path string) (hash.SHA1, error) {
 	obj := tree.Serialize()
 	if err := store.Write(obj); err != nil {
-		return hash.SHA1{}, fmt.Errorf("failed to write tree %q: %w", dir.Name(), err)
+		return hash.SHA1{}, fmt.Errorf("failed to write tree %q: %w", path, err)
 	}
 	return obj.Hash, nil
 }
 
 // writeEntry は dir にある name のファイルかディレクトリを保存し、dir の tree に入れる項目を返す。
+// tree に入れないものなら ok が false になる。
 func writeEntry(store *objects.Store, dir *os.Root, name string) (entry objects.TreeEntry, ok bool, err error) {
 	path := filepath.Join(dir.Name(), name) // エラーに書くためだけのパス
 	info, err := dir.Lstat(name)
@@ -112,7 +121,14 @@ func writeEntry(store *objects.Store, dir *os.Root, name string) (entry objects.
 			return objects.TreeEntry{}, false, fmt.Errorf("failed to read %q: %w", path, err)
 		}
 		defer func() { _ = sub.Close() }()
-		h, err := writeTree(store, sub)
+		tree, err := saveEntries(store, sub)
+		if err != nil {
+			return objects.TreeEntry{}, false, err
+		}
+		if len(tree.Entries) == 0 {
+			return objects.TreeEntry{}, false, nil // git は空のディレクトリを記録しない
+		}
+		h, err := saveTree(store, tree, path)
 		if err != nil {
 			return objects.TreeEntry{}, false, err
 		}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/hex"
 	"os"
 	"strings"
 	"testing"
@@ -69,6 +70,81 @@ func Test_Fsck_Problems(t *testing.T) {
 			want:   func(_, _ string) []string { return []string{"refs/heads/main\t", "not a commit"} },
 		},
 		{
+			name:   "HEADが空になった",
+			damage: func(r *repo, _, _ string) { r.write(".pit/HEAD", "") },
+			want:   func(_, _ string) []string { return []string{"HEAD\t"} },
+		},
+		{
+			name: "HEADが直接指すコミットが消えた",
+			damage: func(r *repo, _, commit string) {
+				r.write(".pit/HEAD", commit+"\n")
+				require.NoError(r.t, os.Remove(r.objectPath(commit)))
+			},
+			want: func(_, commit string) []string { return []string{"HEAD\tcommit " + commit + " is missing"} },
+		},
+		{
+			name:   "ブランチの先頭のコミットが消えた",
+			damage: func(r *repo, _, _ string) { require.NoError(r.t, os.Remove(r.objectPath(r.ok("rev-parse", "main")))) },
+			want:   func(_, _ string) []string { return []string{"refs/heads/main\tcommit ", " is missing"} },
+		},
+		{
+			name: "コミットの指すtreeが消えた",
+			damage: func(r *repo, _, commit string) {
+				tree := strings.Fields(r.ok("cat-file", "-p", commit))[1]
+				require.NoError(r.t, os.Remove(r.objectPath(tree)))
+			},
+			want: func(_, commit string) []string { return []string{commit + "\ttree: tree ", " is missing"} },
+		},
+		{
+			name: "コミットの指すtreeと親が別の種類",
+			damage: func(r *repo, blob, _ string) {
+				r.commitObject("tree " + blob + "\nparent " + blob + "\nauthor A <a@x> 1 +0000\ncommitter A <a@x> 1 +0000\n\nm\n")
+			},
+			want: func(blob, _ string) []string {
+				return []string{"\ttree: " + blob + " is a blob, not a tree", "\tparent: " + blob + " is a blob, not a commit"}
+			},
+		},
+		{
+			name:   "コミットの形が壊れている",
+			damage: func(r *repo, _, _ string) { r.commitObject("tree x\n\nm\n") },
+			want:   func(_, _ string) []string { return []string{"\tinvalid commit: "} },
+		},
+		{
+			name: "treeの項目が別の種類",
+			damage: func(r *repo, _, commit string) {
+				r.write("tree", "100644 a\x00"+hashBytes(r.t, commit))
+				r.git("--git-dir=.pit", "hash-object", "-t", "tree", "-w", "--literally", "tree")
+			},
+			want: func(_, commit string) []string {
+				return []string{"\tentry \"a\": " + commit + " is a commit, not a blob"}
+			},
+		},
+		{
+			name: "treeの形が壊れている",
+			damage: func(r *repo, _, _ string) {
+				r.write("tree", "100644 a")
+				r.git("--git-dir=.pit", "hash-object", "-t", "tree", "-w", "--literally", "tree")
+			},
+			want: func(_, _ string) []string { return []string{"\tinvalid tree: "} },
+		},
+		{
+			name: "知らない種類のオブジェクト",
+			damage: func(r *repo, _, _ string) {
+				r.write("new", "x")
+				r.git("--git-dir=.pit", "hash-object", "-t", "future", "-w", "--literally", "new")
+			},
+			want: func(_, _ string) []string { return []string{"\tunknown object type \"future\""} },
+		},
+		{
+			name: "オブジェクトの後ろに余計なデータがある",
+			damage: func(r *repo, blob, _ string) {
+				data, err := os.ReadFile(r.objectPath(blob))
+				require.NoError(r.t, err)
+				r.replaceObject(blob, append(data, "garbage"...))
+			},
+			want: func(blob, _ string) []string { return []string{blob + "\t"} },
+		},
+		{
 			name:   "HEADが壊れた",
 			damage: func(r *repo, _, _ string) { r.write(".pit/HEAD", "ref: ../outside\n") },
 			want:   func(_, _ string) []string { return []string{"HEAD\t"} },
@@ -97,6 +173,13 @@ func Test_Fsck_Problems(t *testing.T) {
 			}
 		})
 	}
+}
+
+func hashBytes(t *testing.T, h string) string {
+	t.Helper()
+	data, err := hex.DecodeString(h)
+	require.NoError(t, err)
+	return string(data)
 }
 
 func Test_Fsck_OutsideRepository(t *testing.T) {

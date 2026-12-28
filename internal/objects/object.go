@@ -88,7 +88,7 @@ func (o *object) Format() ([]byte, error) {
 	}
 	var buf bytes.Buffer
 	for _, entry := range tree.Entries {
-		fmt.Fprintf(&buf, "%o %s %s\t%s\n", entry.Mode, entry.Mode.ObjectType(), entry.Hash, entry.Name)
+		fmt.Fprintf(&buf, "%06o %s %s\t%s\n", entry.Mode, entry.Mode.ObjectType(), entry.Hash, quotePath(entry.Name))
 	}
 	return buf.Bytes(), nil
 }

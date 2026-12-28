@@ -39,6 +39,8 @@ type checker struct {
 // 問題は Problem として最後まで集め、error は調べられないものがあったときだけ返す。
 // packfile があるときは、それ以外を調べた結果と objects.ErrPackUnsupported の両方を返す。
 func Check(r *repo.Repo) ([]Problem, error) {
+	// ほかのコマンドが保存している最中でも調べられる。一覧を読んだあとに増えたものは、
+	// 何かがそれを指していると分かったところで読む（target を参照）。
 	hashes, unknown, listErr := r.Objects.List()
 	packed := errors.Is(listErr, objects.ErrPackUnsupported)
 	if listErr != nil && !packed {
@@ -64,15 +66,17 @@ func Check(r *repo.Repo) ([]Problem, error) {
 	for _, h := range hashes {
 		c.checkObject(h)
 	}
-	for _, l := range c.links {
-		if reason := c.target(l.to, l.want); reason != "" {
-			c.report(l.from.String(), fmt.Sprintf("%s: %s", l.desc, reason))
-		}
-	}
 	for _, name := range names {
 		c.checkRef(name)
 	}
 	c.checkHead()
+	// 調べている間にも links は増えるので、range は使わない
+	for i := 0; i < len(c.links); i++ {
+		l := c.links[i]
+		if reason := c.target(l.to, l.want); reason != "" {
+			c.report(l.from.String(), fmt.Sprintf("%s: %s", l.desc, reason))
+		}
+	}
 	return c.problems, listErr
 }
 
@@ -139,7 +143,11 @@ const branchPrefix = "refs/heads/"
 const anyType objects.ObjectType = "object"
 
 // target は、指す先に問題があればその理由を返す。
+// 指す先が一覧になくても、いまあるなら、そこで読んで links に続きを足す。
 func (c *checker) target(h hash.SHA1, want objects.ObjectType) string {
+	if _, ok := c.types[h]; !ok && !c.broken[h] && c.repo.Objects.Has(h) {
+		c.checkObject(h)
+	}
 	if c.broken[h] {
 		return fmt.Sprintf("%s %s is broken", want, h)
 	}
