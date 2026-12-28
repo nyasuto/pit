@@ -134,14 +134,24 @@ func (c *Commit) Subject() string {
 	return strings.Join(lines, " ")
 }
 
+// cutHeader は、コミットや注釈付きタグの中身を、ヘッダーの行とメッセージに分ける。
+func cutHeader(content string) (head, message string, err error) {
+	head, message, found := strings.Cut(content, "\n\n")
+	if found {
+		return head, message, nil
+	}
+	// git は、空行もメッセージもないものも正常として扱う
+	if head, found = strings.CutSuffix(content, "\n"); found {
+		return head, "", nil
+	}
+	return "", "", errors.New("header is cut off")
+}
+
 // ParseCommit は Serialize の逆で、ヘッダーを除いたcommitの中身を読み取る。
 func ParseCommit(content []byte) (*Commit, error) {
-	head, message, found := strings.Cut(string(content), "\n\n")
-	if !found {
-		// git は、空行もメッセージもないコミットも正常として扱う
-		if head, found = strings.CutSuffix(head, "\n"); !found {
-			return nil, errors.New("invalid commit: header is cut off")
-		}
+	head, message, err := cutHeader(string(content))
+	if err != nil {
+		return nil, fmt.Errorf("invalid commit: %w", err)
 	}
 
 	// ヘッダーは tree、parent（0個以上）、author、committer、その他の順に並ぶ
@@ -155,7 +165,6 @@ func ParseCommit(content []byte) (*Commit, error) {
 	}
 
 	commit := &Commit{Message: message}
-	var err error
 	value, ok := next("tree")
 	if !ok {
 		return nil, errors.New("invalid commit: no tree")

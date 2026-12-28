@@ -26,6 +26,7 @@ func Test_ParseTagTarget(t *testing.T) {
 		{"typeがない", "object " + h + "\ntag v1\ntagger A\n\nm\n"},
 		{"typeが知らない種類", "object " + h + "\ntype \x1b[31mcommit\ntag v1\n\nm\n"},
 		{"typeで切れている", "object " + h + "\ntype commit\n"},
+		{"taggerの途中で切れている", "object " + h + "\ntype commit\ntag v1\ntagger A"},
 		{"tagの途中で切れている", "object " + h + "\ntype commit\ntag v1"},
 	}
 	for _, tt := range tests {

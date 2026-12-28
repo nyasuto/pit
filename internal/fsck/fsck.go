@@ -133,6 +133,8 @@ func inspect(store *objects.Store, h hash.SHA1) ([]link, objects.ObjectType, err
 	return links, obj.Type, nil
 }
 
+const branchPrefix = "refs/heads/"
+
 // anyType は、どの種類のオブジェクトを指してもよいことを表す。
 const anyType objects.ObjectType = "object"
 
@@ -162,7 +164,7 @@ func (c *checker) checkRef(name string) {
 	}
 	// git と同じく、コミットに限るのは HEAD とブランチだけ
 	want := anyType
-	if name == "HEAD" || strings.HasPrefix(name, "refs/heads/") {
+	if name == "HEAD" || strings.HasPrefix(name, branchPrefix) {
 		want = objects.ObjectTypeCommit
 	}
 	if reason := c.target(h, want); reason != "" {
@@ -177,8 +179,12 @@ func (c *checker) checkHead() {
 		c.report("HEAD", err.Error())
 		return
 	}
-	// ブランチを指しているときは、参照の側ですでに調べている
-	if name == "HEAD" {
+	switch {
+	case name == "HEAD":
 		c.checkRef(name)
+	case !strings.HasPrefix(name, branchPrefix):
+		c.report("HEAD", fmt.Sprintf("points to %s, not a branch", name))
+	default:
+		// ブランチは、参照の側ですでに調べている
 	}
 }

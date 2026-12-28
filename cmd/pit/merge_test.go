@@ -110,13 +110,17 @@ func Test_Fsck_MergeAndTags(t *testing.T) {
 	assert.Equal(t, "refs/heads/tree\t"+tree+" is a tree, not a commit", strings.TrimSpace(r.run("fsck").stdout))
 	require.NoError(t, os.Remove(filepath.Join(r.dir, ".pit/refs/heads/tree")))
 
+	r.write(".pit/HEAD", "ref: refs/keep/v1\n")
+	assert.Equal(t, "HEAD\tpoints to refs/keep/v1, not a branch", strings.TrimSpace(r.run("fsck").stdout))
+	r.write(".pit/HEAD", "ref: refs/heads/main\n")
+
 	r.write(".pit/refs/tags/lost", strings.Repeat("1", 40)+"\n")
 	assert.Equal(t, "refs/tags/lost\tobject "+strings.Repeat("1", 40)+" is missing", strings.TrimSpace(r.run("fsck").stdout))
 	require.NoError(t, os.Remove(filepath.Join(r.dir, ".pit/refs/tags/lost")))
 
 	r.write("tag", "object "+commits["merge"]+"\ntype commit\n")
 	cut := r.git("--git-dir=.pit", "hash-object", "-t", "tag", "-w", "--literally", "tag")
-	assert.Equal(t, cut+"\tinvalid tag: header is cut off", strings.TrimSpace(r.run("fsck").stdout))
+	assert.Equal(t, cut+"\tinvalid tag: no tag name", strings.TrimSpace(r.run("fsck").stdout))
 	require.NoError(t, os.Remove(r.objectPath(cut)))
 
 	// right2 は、マージの2つ目の親
