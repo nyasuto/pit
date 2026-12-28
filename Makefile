@@ -7,7 +7,6 @@ SOURCE_DIR=cmd/pit
 MAIN_FILE=$(SOURCE_DIR)/main.go
 
 # Go configuration
-GO_VERSION=1.21
 GOFLAGS=-ldflags="-s -w"
 
 # Default target
