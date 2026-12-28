@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"fmt"
+	"os"
 
 	"github.com/nyasuto/pit/internal/objects"
 )
@@ -42,8 +43,12 @@ func (cmd *CatFileCmd) Run() error {
 	}
 
 	if cmd.Print {
-		fmt.Print(obj.String())
-		return nil
+		content, err := obj.Format()
+		if err != nil {
+			return fmt.Errorf("failed to print object %q: %w", cmd.Hash, err)
+		}
+		_, err = os.Stdout.Write(content)
+		return err
 	}
 	if cmd.Type {
 		fmt.Println(obj.Type)

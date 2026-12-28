@@ -1,0 +1,92 @@
+package cmd
+
+import (
+	"bufio"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/nyasuto/pit/internal/objects"
+	"github.com/nyasuto/pit/internal/refs"
+	"github.com/nyasuto/pit/pkg/hash"
+)
+
+const (
+	logFormatMedium  = "medium"
+	logFormatOneline = "oneline"
+	logFormatTSV     = "tsv"
+)
+
+// log command
+type LogCmd struct {
+	Rev      string `arg:"" optional:"" default:"HEAD" help:"Commit to start from (default: HEAD)"`
+	MaxCount int    `short:"n" default:"-1" help:"Number of commits to show (default: all)"`
+	Oneline  bool   `help:"Shorthand for --format=oneline"`
+	Format   string `enum:"medium,oneline,tsv" default:"medium" help:"Output format: medium, oneline, or tsv (hash, RFC 3339 date, subject)"`
+}
+
+func (cmd *LogCmd) Validate() error {
+	if cmd.Oneline && cmd.Format != logFormatMedium && cmd.Format != logFormatOneline {
+		return errors.New("cannot specify both --oneline and --format")
+	}
+	return nil
+}
+
+func (cmd *LogCmd) Run() error {
+	format := cmd.Format
+	if cmd.Oneline {
+		format = logFormatOneline
+	}
+
+	h, err := refs.Resolve(cmd.Rev)
+	if err != nil {
+		return err
+	}
+
+	out := bufio.NewWriter(os.Stdout)
+	// 途中で壊れたコミットに当たっても、そこまでの履歴は出力する
+	return errors.Join(writeLog(out, h, cmd.MaxCount, format), out.Flush())
+}
+
+// writeLog は h から親をたどって出力する。maxCount が負なら最後までたどる。
+// ReadCommit がハッシュを確かめるので、親子関係が輪になることはない。
+func writeLog(w io.Writer, h hash.SHA1, maxCount int, format string) error {
+	for n := 0; maxCount < 0 || n < maxCount; n++ {
+		commit, err := objects.ReadCommit(h)
+		if err != nil {
+			return err
+		}
+		text := formatCommit(h, commit, format)
+		if format == logFormatMedium && n > 0 {
+			text = "\n" + text
+		}
+		if _, err := io.WriteString(w, text); err != nil {
+			return err
+		}
+		if commit.Parents == nil {
+			return nil
+		}
+		h = *commit.Parents
+	}
+	return nil
+}
+
+func formatCommit(h hash.SHA1, commit *objects.Commit, format string) string {
+	switch format {
+	case logFormatOneline:
+		return fmt.Sprintf("%s %s\n", h.Short(7), commit.Subject())
+	case logFormatTSV:
+		// 列がずれないように、題名のタブと復帰文字は空白にする
+		subject := strings.NewReplacer("\t", " ", "\r", " ").Replace(commit.Subject())
+		return fmt.Sprintf("%s\t%s\t%s\n", h, commit.Author.When.Format(time.RFC3339), subject)
+	default:
+		message := strings.TrimRight(commit.Message, "\n")
+		return fmt.Sprintf("commit %s\nAuthor: %s <%s>\nDate:   %s\n\n    %s\n",
+			h, commit.Author.Name, commit.Author.Email,
+			commit.Author.When.Format("Mon Jan 2 15:04:05 2006 -0700"),
+			strings.ReplaceAll(message, "\n", "\n    "))
+	}
+}

@@ -3,13 +3,21 @@
 
 name: Go
 
+# PR ではマージ後の状態を、main では実際に入った状態を確かめる
 on:
+  pull_request:
   push:
+    branches: [main]
+
+permissions:
+  contents: read
 
 jobs:
 
+  # main の必須チェックがこの名前を見ているので、変えない
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
     - uses: actions/checkout@v4
 
@@ -21,5 +29,6 @@ jobs:
     - name: Build
       run: go build -v ./...
 
+    # git との照合（MatchesGit）と、保存中の強制終了（Crash）もここで動く
     - name: Test
       run: go test -v ./...
