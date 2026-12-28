@@ -32,17 +32,16 @@ func (s *Store) path(h hash.SHA1) string {
 	return filepath.Join(s.dir, name[:2], name[2:])
 }
 
-func (s *Store) ReadFromHash(hashString string) (obj object, err error) {
-	h, err := hash.Parse(hashString)
-	if err != nil {
-		return object{}, fmt.Errorf("invalid hash: %s", hashString)
-	}
+// ReadUnverified は、内容が h と合うかを確かめずに h のオブジェクトを読む。
+// git の cat-file と同じく、壊れた内容も調べられるようにするためのもの。
+// 内容を信用して使うところでは ReadVerified を使う。
+func (s *Store) ReadUnverified(h hash.SHA1) (object, error) {
 	return readFile(s.path(h))
 }
 
 // ReadVerified は h のオブジェクトを読み、内容のハッシュが h と合うことも確かめる。
 func (s *Store) ReadVerified(h hash.SHA1) (object, error) {
-	obj, err := readFile(s.path(h))
+	obj, err := s.ReadUnverified(h)
 	if errors.Is(err, fs.ErrNotExist) {
 		return object{}, fmt.Errorf("object %s does not exist", h)
 	}
@@ -145,6 +144,9 @@ func (s *Store) intact(h hash.SHA1) (bool, error) {
 	return err == nil && got == h, nil
 }
 
+// ErrPackUnsupported は、読めない形式（packfile）で保存されたオブジェクトがあることを表す。
+var ErrPackUnsupported = errors.New("packfiles are not supported")
+
 // List は保存されている全オブジェクトのハッシュを、小さい順に返す。
 // unknown には、オブジェクトの名前になっていないファイルのパスが入る。
 func (s *Store) List() (hashes []hash.SHA1, unknown []string, err error) {
@@ -154,6 +156,20 @@ func (s *Store) List() (hashes []hash.SHA1, unknown []string, err error) {
 	}
 	for _, dir := range dirs {
 		dirPath := filepath.Join(s.dir, dir.Name())
+		// git が .pit を操作すると、info と pack を作ることがある
+		if dir.Name() == "info" {
+			continue
+		}
+		if dir.Name() == "pack" {
+			packs, err := os.ReadDir(dirPath)
+			if err != nil {
+				return nil, nil, err
+			}
+			if len(packs) > 0 {
+				return nil, nil, fmt.Errorf("%w: %s", ErrPackUnsupported, dirPath)
+			}
+			continue
+		}
 		if !dir.IsDir() || len(dir.Name()) != 2 {
 			unknown = append(unknown, dirPath)
 			continue

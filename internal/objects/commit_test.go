@@ -9,37 +9,27 @@ import (
 
 func Test_NewCommit(t *testing.T) {
 	treeHash := hash.SHA1{0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f}
-	commit := NewCommit(treeHash, "Initial commit")
+	parentHash := hash.SHA1{0xf1, 0xf2, 0xf3}
+	commit := NewCommit(treeHash, []hash.SHA1{parentHash}, NewPerson("Jane Doe", "jane@example.com"), "Initial commit")
 
 	if commit.Tree != treeHash {
 		t.Errorf("Expected tree hash %s, got %s", treeHash.String(), commit.Tree.String())
 	}
 
-	if commit.Message != "Initial commit" {
-		t.Errorf("Expected message 'Initial commit', got '%s'", commit.Message)
+	if len(commit.Parents) != 1 || commit.Parents[0] != parentHash {
+		t.Errorf("Expected parent hash %s, got %v", parentHash, commit.Parents)
 	}
 
-	obj := commit.ToObject()
-	if obj.Type != ObjectTypeCommit {
-		t.Errorf("Expected object type %s, got %s", ObjectTypeCommit, obj.Type)
-	}
-}
-
-func Test_NewCommitWithParent(t *testing.T) {
-	treeHash := hash.SHA1{0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f}
-	parentHash := hash.SHA1{0xf1, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, 0xf8, 0xf9, 0xfa, 0xfb, 0xfc, 0xfd, 0xfe, 0xff}
-	commit := NewCommitWithParent(treeHash, &parentHash, "Commit with parent")
-
-	if commit.Tree != treeHash {
-		t.Errorf("Expected tree hash %s, got %s", treeHash.String(), commit.Tree.String())
+	if commit.Author.Name != "Jane Doe" || commit.Author.Email != "jane@example.com" {
+		t.Errorf("Unexpected author %s", commit.Author)
 	}
 
-	if commit.Parents == nil || *commit.Parents != parentHash {
-		t.Errorf("Expected parent hash %s, got %v", parentHash.String(), commit.Parents)
+	if commit.Committer != commit.Author {
+		t.Errorf("Expected committer %s, got %s", commit.Author, commit.Committer)
 	}
 
-	if commit.Message != "Commit with parent" {
-		t.Errorf("Expected message 'Commit with parent', got '%s'", commit.Message)
+	if commit.Message != "Initial commit\n" {
+		t.Errorf("Expected message to end with a newline, got %q", commit.Message)
 	}
 
 	obj := commit.ToObject()
@@ -50,8 +40,7 @@ func Test_NewCommitWithParent(t *testing.T) {
 
 func Test_SerializeCommit(t *testing.T) {
 	treeHash := hash.SHA1{0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f}
-	commit := NewCommit(treeHash, "Test commit")
-	commit.SetAuthor("Test Author", "test@example.com")
+	commit := NewCommit(treeHash, nil, NewPerson("Test Author", "test@example.com"), "Test commit")
 
 	// シリアライズされたデータを取得
 	data := commit.Serialize()
@@ -77,22 +66,5 @@ func Test_SerializeCommit(t *testing.T) {
 	// tree行が最初に来ることを確認
 	if !strings.HasPrefix(dataStr, "tree "+treeHash.String()+"\n") {
 		t.Error("Tree line should be first")
-	}
-}
-
-func Test_NewCommitWithAuthor(t *testing.T) {
-	treeHash := hash.SHA1{0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f}
-	commit := NewCommitWithAuthor(treeHash, "Test message", "Jane Doe", "jane@example.com")
-
-	if commit.Author.Name != "Jane Doe" {
-		t.Errorf("Expected author name 'Jane Doe', got '%s'", commit.Author.Name)
-	}
-
-	if commit.Author.Email != "jane@example.com" {
-		t.Errorf("Expected author email 'jane@example.com', got '%s'", commit.Author.Email)
-	}
-
-	if commit.Message != "Test message" {
-		t.Errorf("Expected message 'Test message', got '%s'", commit.Message)
 	}
 }

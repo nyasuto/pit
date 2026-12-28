@@ -4,6 +4,7 @@ package fsck
 import (
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	"github.com/nyasuto/pit/internal/objects"
 	"github.com/nyasuto/pit/internal/repo"
@@ -112,9 +113,15 @@ func inspect(store *objects.Store, h hash.SHA1) ([]link, objects.ObjectType, err
 			return nil, "", err
 		}
 		links = append(links, link{h, commit.Tree, objects.ObjectTypeTree, "tree"})
-		if commit.Parents != nil {
-			links = append(links, link{h, *commit.Parents, objects.ObjectTypeCommit, "parent"})
+		for _, parent := range commit.Parents {
+			links = append(links, link{h, parent, objects.ObjectTypeCommit, "parent"})
 		}
+	case objects.ObjectTypeTag:
+		target, targetType, err := objects.ParseTagTarget(obj.Content())
+		if err != nil {
+			return nil, "", err
+		}
+		links = append(links, link{h, target, targetType, "object"})
 	default:
 		return nil, "", fmt.Errorf("unknown object type %q", obj.Type)
 	}
@@ -142,7 +149,11 @@ func (c *checker) checkRef(name string) {
 		c.report(name, err.Error())
 		return
 	}
-	if reason := c.target(h, objects.ObjectTypeCommit); reason != "" {
+	want := objects.ObjectTypeCommit
+	if got, ok := c.types[h]; ok && strings.HasPrefix(name, "refs/tags/") {
+		want = got // タグは、注釈付きタグなど、どの種類を指してもよい
+	}
+	if reason := c.target(h, want); reason != "" {
 		c.report(name, reason)
 	}
 }

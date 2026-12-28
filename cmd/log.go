@@ -55,27 +55,23 @@ func (cmd *LogCmd) Run() error {
 	return errors.Join(writeLog(out, r.Objects, h, cmd.MaxCount, format), out.Flush())
 }
 
-// writeLog は h から親をたどって出力する。maxCount が負なら最後までたどる。
-// ReadCommit がハッシュを確かめるので、親子関係が輪になることはない。
+// writeLog は h とその祖先を出力する。maxCount が負なら最後までたどる。
 func writeLog(w io.Writer, store *objects.Store, h hash.SHA1, maxCount int, format string) error {
-	for n := 0; maxCount < 0 || n < maxCount; n++ {
-		commit, err := store.ReadCommit(h)
-		if err != nil {
-			return err
-		}
+	if maxCount == 0 {
+		return nil
+	}
+	n := 0
+	return store.WalkHistory(h, func(h hash.SHA1, commit *objects.Commit) (more bool, err error) {
 		text := formatCommit(h, commit, format)
 		if format == logFormatMedium && n > 0 {
 			text = "\n" + text
 		}
 		if _, err := io.WriteString(w, text); err != nil {
-			return err
+			return false, err
 		}
-		if commit.Parents == nil {
-			return nil
-		}
-		h = *commit.Parents
-	}
-	return nil
+		n++
+		return n != maxCount, nil
+	})
 }
 
 func formatCommit(h hash.SHA1, commit *objects.Commit, format string) string {
@@ -88,8 +84,16 @@ func formatCommit(h hash.SHA1, commit *objects.Commit, format string) string {
 		return fmt.Sprintf("%s\t%s\t%s\n", h, commit.Author.When.Format(time.RFC3339), subject)
 	default:
 		message := strings.TrimRight(commit.Message, "\n")
-		return fmt.Sprintf("commit %s\nAuthor: %s <%s>\nDate:   %s\n\n    %s\n",
-			h, commit.Author.Name, commit.Author.Email,
+		var merge string
+		if len(commit.Parents) > 1 {
+			merge = "Merge:"
+			for _, parent := range commit.Parents {
+				merge += " " + parent.Short(7)
+			}
+			merge += "\n"
+		}
+		return fmt.Sprintf("commit %s\n%sAuthor: %s <%s>\nDate:   %s\n\n    %s\n",
+			h, merge, commit.Author.Name, commit.Author.Email,
 			commit.Author.When.Format("Mon Jan 2 15:04:05 2006 -0700"),
 			strings.ReplaceAll(message, "\n", "\n    "))
 	}

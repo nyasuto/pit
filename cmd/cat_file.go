@@ -11,7 +11,7 @@ import (
 type CatFileCmd struct {
 	Print bool   `short:"p" help:"Print the object from the .pit/objects directory"`
 	Type  bool   `short:"t" help:"Print the type from the .pit/objects directory"`
-	Hash  string `arg:"hash" help:"Hash of the file to print"`
+	Hash  string `arg:"" name:"object" help:"HEAD, ref name, branch name, full hash or short hash"`
 }
 
 func (cmd *CatFileCmd) Validate() error {
@@ -33,7 +33,11 @@ func (cmd *CatFileCmd) Run() error {
 	if err != nil {
 		return err
 	}
-	obj, err := r.Objects.ReadFromHash(cmd.Hash)
+	h, err := r.Refs.Resolve(cmd.Hash)
+	if err != nil {
+		return err
+	}
+	obj, err := r.Objects.ReadUnverified(h)
 	if err != nil {
 		return fmt.Errorf("failed to read object %q: %w", cmd.Hash, err)
 	}

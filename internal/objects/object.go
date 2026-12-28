@@ -13,6 +13,7 @@ const (
 	ObjectTypeBlob   ObjectType = "blob"
 	ObjectTypeTree   ObjectType = "tree"
 	ObjectTypeCommit ObjectType = "commit"
+	ObjectTypeTag    ObjectType = "tag" // 注釈付きタグ（読み取りだけ）
 )
 
 type ObjectMode uint32

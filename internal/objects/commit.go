@@ -11,11 +11,16 @@ import (
 	"github.com/nyasuto/pit/pkg/hash"
 )
 
+// Commit は1つのコミット。ParseCommit で読んで Serialize で書くと、元と同じ内容に戻る。
 type Commit struct {
-	Tree    hash.SHA1  // ルートTreeオブジェクトのハッシュ
-	Parents *hash.SHA1 // 親コミットのハッシュ（最初のコミットではnil）
-	Author  Person     // 作成者情報
-	Message string     // コミットメッセージ
+	Tree      hash.SHA1   // ルートTreeオブジェクトのハッシュ
+	Parents   []hash.SHA1 // 親コミットのハッシュ（最初のコミットでは空、マージでは2つ以上）
+	Author    Person      // 変更を作った人
+	Committer Person      // コミットを作った人
+	// Extra は committer より後のヘッダー（encoding や gpgsig など）を、行ごとそのまま持つ。
+	// 内容を変えて書き直すと gpgsig は合わなくなるので、使う側で除くこと。
+	Extra   string
+	Message string // コミットメッセージ
 }
 
 type Person struct {
@@ -25,11 +30,8 @@ type Person struct {
 	TimeZone string    // タイムゾーン（例: "+0900"）
 }
 
-func (c *Commit) SetAuthor(name, email string) {
-	c.Author = newPerson(name, email)
-}
-
-func newPerson(name, email string) Person {
+// NewPerson は、日時を今にした Person を返す。
+func NewPerson(name, email string) Person {
 	now := time.Now()
 	return Person{
 		Name:     name,
@@ -39,52 +41,38 @@ func newPerson(name, email string) Person {
 	}
 }
 
-func NewCommit(tree hash.SHA1, message string) *Commit {
-	return NewCommitWithParent(tree, nil, message)
+func (p Person) String() string {
+	return fmt.Sprintf("%s <%s> %d %s", p.Name, p.Email, p.When.Unix(), p.TimeZone)
 }
 
-func NewCommitWithAuthor(tree hash.SHA1, message, authorName, authorEmail string) *Commit {
-	commit := NewCommit(tree, message)
-	commit.SetAuthor(authorName, authorEmail)
-	return commit
-}
-
-func NewCommitWithParent(tree hash.SHA1, parents *hash.SHA1, message string) *Commit {
+// NewCommit は、author が自分で作ったコミットを返す。
+// git と同じく、message が改行で終わっていなければ補う。
+func NewCommit(tree hash.SHA1, parents []hash.SHA1, author Person, message string) *Commit {
+	if !strings.HasSuffix(message, "\n") {
+		message += "\n"
+	}
 	return &Commit{
-		Tree:    tree,
-		Parents: parents,
-		Message: message,
+		Tree:      tree,
+		Parents:   parents,
+		Author:    author,
+		Committer: author,
+		Message:   message,
 	}
 }
+
+// Serialize は、オブジェクトのヘッダーを除いたcommitの中身を返す。
 func (c *Commit) Serialize() []byte {
-	var data []byte
-
-	// tree行
-	data = append(data, []byte("tree "+c.Tree.String()+"\n")...)
-
-	// parent行（存在する場合のみ）
-	if c.Parents != nil {
-		data = append(data, []byte("parent "+c.Parents.String()+"\n")...)
+	var buf bytes.Buffer
+	fmt.Fprintf(&buf, "tree %s\n", c.Tree)
+	for _, parent := range c.Parents {
+		fmt.Fprintf(&buf, "parent %s\n", parent)
 	}
-
-	// author行とcommitter行（Author情報が設定されている場合）
-	if c.Author.Name != "" {
-		timestamp := c.Author.When.Unix()
-		authorLine := fmt.Sprintf("author %s <%s> %d %s\n",
-			c.Author.Name, c.Author.Email, timestamp, c.Author.TimeZone)
-		committerLine := fmt.Sprintf("committer %s <%s> %d %s\n",
-			c.Author.Name, c.Author.Email, timestamp, c.Author.TimeZone)
-
-		data = append(data, []byte(authorLine)...)
-		data = append(data, []byte(committerLine)...)
-	}
-
-	// 空行 + メッセージ（末尾の改行は1つだけ補う）
-	data = append(data, []byte("\n"+c.Message)...)
-	if !strings.HasSuffix(c.Message, "\n") {
-		data = append(data, '\n')
-	}
-	return data
+	fmt.Fprintf(&buf, "author %s\n", c.Author)
+	fmt.Fprintf(&buf, "committer %s\n", c.Committer)
+	buf.WriteString(c.Extra)
+	buf.WriteString("\n")
+	buf.WriteString(c.Message)
+	return buf.Bytes()
 }
 
 func (c *Commit) ToObject() object {
@@ -97,21 +85,31 @@ func (c *Commit) Validate() error {
 	if c.Tree.IsZero() {
 		return errors.New("commit has no tree")
 	}
-	if strings.TrimSpace(c.Author.Name) == "" {
-		return errors.New("author name is empty")
+	if err := c.Author.validate(); err != nil {
+		return fmt.Errorf("author %w", err)
 	}
-	if strings.TrimSpace(c.Author.Email) == "" {
-		return errors.New("author email is empty")
-	}
-	// 改行や山括弧があると、author行の区切りが分からなくなる
-	if strings.ContainsAny(c.Author.Name+c.Author.Email, "<>\n\x00") {
-		return errors.New("author must not contain '<', '>', newline or NUL")
+	if err := c.Committer.validate(); err != nil {
+		return fmt.Errorf("committer %w", err)
 	}
 	if strings.TrimSpace(c.Message) == "" {
 		return errors.New("commit message is empty")
 	}
 	if strings.ContainsRune(c.Message, 0) {
 		return errors.New("commit message must not contain NUL")
+	}
+	return nil
+}
+
+func (p Person) validate() error {
+	if strings.TrimSpace(p.Name) == "" {
+		return errors.New("name is empty")
+	}
+	if strings.TrimSpace(p.Email) == "" {
+		return errors.New("email is empty")
+	}
+	// 改行や山括弧があると、author行の区切りが分からなくなる
+	if strings.ContainsAny(p.Name+p.Email, "<>\n\x00") {
+		return errors.New("must not contain '<', '>', newline or NUL")
 	}
 	return nil
 }
@@ -133,47 +131,55 @@ func (c *Commit) Subject() string {
 }
 
 // ParseCommit は Serialize の逆で、ヘッダーを除いたcommitの中身を読み取る。
-// 親が2つ以上のマージコミットには対応していない。
 func ParseCommit(content []byte) (*Commit, error) {
-	head, message, found := bytes.Cut(content, []byte("\n\n"))
+	head, message, found := strings.Cut(string(content), "\n\n")
 	if !found {
 		return nil, errors.New("invalid commit: no blank line before message")
 	}
 
-	commit := &Commit{Message: string(message)}
-	var hasTree, hasAuthor bool
-	for _, line := range strings.Split(string(head), "\n") {
-		key, value, _ := strings.Cut(line, " ")
-		switch key {
-		case "tree":
-			tree, err := hash.Parse(value)
-			if err != nil {
-				return nil, fmt.Errorf("invalid commit: tree: %w", err)
-			}
-			commit.Tree, hasTree = tree, true
-		case "parent":
-			if commit.Parents != nil {
-				return nil, errors.New("merge commits are not supported")
-			}
-			parent, err := hash.Parse(value)
-			if err != nil {
-				return nil, fmt.Errorf("invalid commit: parent: %w", err)
-			}
-			commit.Parents = &parent
-		case "author":
-			author, err := parsePerson(value)
-			if err != nil {
-				return nil, fmt.Errorf("invalid commit: author: %w", err)
-			}
-			commit.Author, hasAuthor = author, true
+	// ヘッダーは tree、parent（0個以上）、author、committer、その他の順に並ぶ
+	rest := head + "\n"
+	next := func(key string) (value string, ok bool) {
+		line, after, _ := strings.Cut(rest, "\n")
+		if value, ok = strings.CutPrefix(line, key+" "); ok {
+			rest = after
 		}
+		return value, ok
 	}
-	if !hasTree {
+
+	commit := &Commit{Message: message}
+	var err error
+	value, ok := next("tree")
+	if !ok {
 		return nil, errors.New("invalid commit: no tree")
 	}
-	if !hasAuthor {
-		return nil, errors.New("invalid commit: no author")
+	if commit.Tree, err = hash.Parse(value); err != nil {
+		return nil, fmt.Errorf("invalid commit: tree: %w", err)
 	}
+	for {
+		value, ok := next("parent")
+		if !ok {
+			break
+		}
+		parent, err := hash.Parse(value)
+		if err != nil {
+			return nil, fmt.Errorf("invalid commit: parent: %w", err)
+		}
+		commit.Parents = append(commit.Parents, parent)
+	}
+	for _, field := range []struct {
+		key    string
+		person *Person
+	}{{"author", &commit.Author}, {"committer", &commit.Committer}} {
+		value, ok := next(field.key)
+		if !ok {
+			return nil, fmt.Errorf("invalid commit: no %s", field.key)
+		}
+		if *field.person, err = parsePerson(value); err != nil {
+			return nil, fmt.Errorf("invalid commit: %s: %w", field.key, err)
+		}
+	}
+	commit.Extra = rest
 	return commit, nil
 }
 
