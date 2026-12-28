@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -32,7 +33,7 @@ func Test_Subdirectory_UsesTheSameRepository(t *testing.T) {
 }
 
 func Test_OutsideRepository(t *testing.T) {
-	r := &repo{t: t, dir: t.TempDir()}
+	r := outsideRepository(t)
 	r.write("a.txt", "hello\n")
 	zero := "0000000000000000000000000000000000000000"
 	for _, args := range [][]string{
@@ -58,7 +59,7 @@ func Test_IncompleteRepository(t *testing.T) {
 	outer := newRepo(t)
 	outer.write("sub/a.txt", "hello\n")
 	r := outer.in("sub")
-	require.NoError(t, os.MkdirAll(filepath.Join(r.dir, ".pit", "objects"), 0o755))
+	r.write(".pit/config", "[user]\n\tname = A\n")
 
 	// 黙って外側のリポジトリを使うと、どこに保存したか分からなくなる
 	assert.Contains(t, r.fails("hash-object", "-w", "a.txt"), "pit init")
@@ -67,7 +68,67 @@ func Test_IncompleteRepository(t *testing.T) {
 	blob := r.ok("hash-object", "-w", "a.txt")
 	assert.Equal(t, "hello", r.ok("cat-file", "-p", blob))
 	assert.Empty(t, r.ok("fsck"))
+	config, err := os.ReadFile(filepath.Join(r.dir, ".pit", "config"))
+	require.NoError(t, err)
+	assert.Contains(t, string(config), "name = A", "書いてあった設定は残す")
 	assert.Contains(t, r.fails("init"), "already exists")
+}
+
+// HEAD があれば初期化済みと見なすので、途中で失敗した init が HEAD を残してはいけない。
+func Test_Init_FailureCanBeRetried(t *testing.T) {
+	if _, err := exec.LookPath("prlimit"); err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatal("CI では init の失敗のテストを飛ばさない")
+		}
+		t.Skip("prlimit がない")
+	}
+	r := &repo{t: t, dir: t.TempDir()}
+	// HEAD は書けるが、それより大きい config は書けない制限をかける
+	res := r.runCommand(r.shell("trap '' XFSZ; prlimit --pid $$ --fsize=50", "init"))
+	assert.NotEqual(t, 0, res.code)
+	assert.Contains(t, res.stderr, "file too large")
+	assert.NoFileExists(t, filepath.Join(r.dir, ".pit", "HEAD"))
+
+	r.ok("init")
+	assert.Empty(t, r.ok("fsck"))
+}
+
+func Test_Find_FollowsSymlinkedDirectory(t *testing.T) {
+	inner := newRepo(t)
+	inner.write("sub/a.txt", "hello\n")
+	outer := newRepo(t)
+	require.NoError(t, os.Symlink(filepath.Join(inner.dir, "sub"), filepath.Join(outer.dir, "link")))
+
+	blob := outer.in("link").ok("hash-object", "-w", "a.txt")
+	assert.FileExists(t, inner.objectPath(blob), "git と同じく、リンク先のリポジトリに保存する")
+	assert.NoFileExists(t, outer.objectPath(blob))
+}
+
+func Test_OtherUsersRepository(t *testing.T) {
+	r := newRepo(t)
+	r.write("a.txt", "secret\n")
+	if os.Geteuid() == 0 {
+		require.NoError(t, os.Chown(filepath.Join(r.dir, ".pit"), 65534, 65534))
+	} else {
+		// 一般ユーザーは持ち主を変えられないので、root のディレクトリを指させる
+		require.NoError(t, os.RemoveAll(filepath.Join(r.dir, ".pit")))
+		require.NoError(t, os.Symlink("/", filepath.Join(r.dir, ".pit")))
+	}
+
+	assert.Contains(t, r.fails("hash-object", "-w", "a.txt"), "another user")
+	assert.Contains(t, r.in("sub").fails("write-tree"), "another user")
+	assert.Contains(t, r.fails("init"), "another user")
+
+	if os.Geteuid() == 0 {
+		root, err := filepath.EvalSymlinks(r.dir)
+		require.NoError(t, err)
+		for _, safe := range []string{root, "*"} {
+			r.env = []string{"PIT_SAFE_DIRECTORY=" + safe}
+			r.ok("write-tree")
+		}
+		r.env = []string{"PIT_SAFE_DIRECTORY=/elsewhere"}
+		r.fails("write-tree")
+	}
 }
 
 func Test_UpdateRef_BrokenHeadIsNotOverwritten(t *testing.T) {
@@ -94,7 +155,7 @@ func Test_UpdateRef_HeadWithoutSpace(t *testing.T) {
 	assert.Equal(t, commit, r.ok("rev-parse", "topic"), "git と同じく ref: の後の空白はなくてもよい")
 }
 
-func Test_CommitTree_MultipleMessages(t *testing.T) {
+func Test_CommitTree_MultipleMessages_MatchesGit(t *testing.T) {
 	tests := []struct {
 		name string
 		args []string

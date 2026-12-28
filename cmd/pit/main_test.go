@@ -56,7 +56,8 @@ func environ() []string {
 func (r *repo) command(args ...string) *exec.Cmd {
 	cmd := exec.Command(os.Args[0], args...)
 	cmd.Dir = r.dir
-	cmd.Env = append(environ(), runAsPitEnv+"=1")
+	// シェルと同じく PWD も渡す。シンボリックリンク越しの場所は、これがないと伝わらない
+	cmd.Env = append(environ(), runAsPitEnv+"=1", "PWD="+r.dir)
 	cmd.Env = append(cmd.Env, r.env...)
 	return cmd
 }
@@ -64,6 +65,14 @@ func (r *repo) command(args ...string) *exec.Cmd {
 func (r *repo) run(args ...string) result {
 	r.t.Helper()
 	return r.runCommand(r.command(args...))
+}
+
+// shell は、setup のシェルコマンドで umask や容量の制限をかけてから pit を動かす。
+func (r *repo) shell(setup string, args ...string) *exec.Cmd {
+	pit := r.command()
+	cmd := exec.Command("sh", append([]string{"-c", setup + `; exec "$0" "$@"`, pit.Path}, args...)...)
+	cmd.Dir, cmd.Env = pit.Dir, pit.Env
+	return cmd
 }
 
 // runCommand は cmd を実行する。cmd に Stdout があれば、そのまま使う。
@@ -98,6 +107,18 @@ func (r *repo) fails(args ...string) string {
 	return res.stderr
 }
 
+// outsideRepository は、リポジトリの外にある空のディレクトリを使う repo を返す。
+func outsideRepository(t *testing.T) *repo {
+	t.Helper()
+	r := &repo{t: t, dir: t.TempDir()}
+	for dir := r.dir; dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+		if _, err := os.Lstat(filepath.Join(dir, ".pit")); err == nil {
+			t.Fatalf("%s に .pit があるので、リポジトリの外の動作を試せない。TMPDIR を変えてください", dir)
+		}
+	}
+	return r
+}
+
 // in は、同じリポジトリのサブディレクトリで pit を動かすための repo を返す。
 func (r *repo) in(dir string) *repo {
 	r.t.Helper()
@@ -123,7 +144,8 @@ func (r *repo) git(args ...string) string {
 		}
 		r.t.Skip("git がないので照合を飛ばす")
 	}
-	cmd := exec.Command("git", args...)
+	// GIT_CONFIG_GLOBAL だけでは、既定の場所にある個人の ignore は止まらない
+	cmd := exec.Command("git", append([]string{"-c", "core.excludesFile=/dev/null"}, args...)...)
 	cmd.Dir = r.dir
 	cmd.Env = append(environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
 	out, err := cmd.CombinedOutput()

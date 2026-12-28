@@ -19,7 +19,7 @@ const TempPrefix = ".tmp-"
 // 権限は os.WriteFile と同じく、perm から umask を除いたものになる。
 func Write(path string, data []byte, perm fs.FileMode) (err error) {
 	dir := filepath.Dir(path)
-	if err := mkdirAll(dir); err != nil {
+	if err := MkdirAll(dir); err != nil {
 		return err
 	}
 
@@ -62,8 +62,9 @@ func createTemp(dir string, perm fs.FileMode) (*os.File, error) {
 	}
 }
 
-// mkdirAll は dir を作り、作ったことを親ディレクトリにも同期する。
-func mkdirAll(dir string) error {
+// MkdirAll は dir を作り、作ったことを親ディレクトリにも同期する。
+// 権限は umask だけで決まる。
+func MkdirAll(dir string) error {
 	_, err := os.Stat(dir)
 	if err == nil {
 		return nil
@@ -73,11 +74,11 @@ func mkdirAll(dir string) error {
 	}
 	parent := filepath.Dir(dir)
 	if parent != dir {
-		if err := mkdirAll(parent); err != nil {
+		if err := MkdirAll(parent); err != nil {
 			return err
 		}
 	}
-	if err := os.Mkdir(dir, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
+	if err := os.Mkdir(dir, 0o777); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
 	}
 	return syncDir(parent)

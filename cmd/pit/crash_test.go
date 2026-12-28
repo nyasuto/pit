@@ -26,9 +26,13 @@ func Test_Crash_KeepsStoreIntact(t *testing.T) {
 	tree := r.ok("write-tree")
 	writeTime := time.Since(start)
 	commit := r.ok("commit-tree", tree, "-p", head, "-m", "計測")
-	start = time.Now()
-	r.ok("update-ref", "refs/heads/main", commit)
-	updateTime := time.Since(start)
+	// 1回だけ測ると、たまたま遅かったときに、毎回終わってから止めることになる
+	updateTime := time.Hour
+	for range 5 {
+		start = time.Now()
+		r.ok("update-ref", "refs/heads/main", commit)
+		updateTime = min(updateTime, time.Since(start))
+	}
 	head = commit
 
 	var writeKilled, updateKilled int

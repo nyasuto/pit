@@ -20,7 +20,9 @@ var ErrNotFound = errors.New("not a pit repository (or any of the parent directo
 
 // Repo は1つのリポジトリ。
 type Repo struct {
-	Root    string // 作業ツリーの最上位（.pit があるディレクトリ）
+	// Root は作業ツリーの最上位（.pit があるディレクトリ）の絶対パス。
+	// シンボリックリンクは解決済みなので、利用者が渡したパスと比べるときは、そちらも解決する。
+	Root    string
 	Objects *objects.Store
 	Refs    *refs.Store
 }
@@ -54,24 +56,17 @@ func Find(start string) (*Repo, error) {
 // open は root のリポジトリを使えるようにする。
 func open(root string) (*Repo, error) {
 	pitDir := filepath.Join(root, DirName)
+	if err := checkOwner(root, pitDir); err != nil {
+		return nil, err
+	}
 	// 作りかけの .pit を飛ばして親を使うと、思わぬリポジトリに保存するので、ここで止める
-	initialized, err := IsInitialized(pitDir)
+	initialized, err := isInitialized(pitDir)
 	if err != nil {
 		return nil, err
 	}
 	if !initialized {
-		return nil, fmt.Errorf("%s is incomplete, run 'pit init' in %s to complete it", pitDir, root)
+		return nil, fmt.Errorf("%s is incomplete (no HEAD): remove it if it was left by mistake, or run 'pit init' in %s to make it a repository", pitDir, root)
 	}
 	store := objects.NewStore(filepath.Join(pitDir, "objects"))
 	return &Repo{Root: root, Objects: store, Refs: refs.NewStore(pitDir, store)}, nil
-}
-
-// IsInitialized は、pitDir の初期化が終わっているかを返す。
-// HEAD は init が最後に作るので、HEAD があれば終わっている。
-func IsInitialized(pitDir string) (bool, error) {
-	_, err := os.Stat(filepath.Join(pitDir, "HEAD"))
-	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
-	}
-	return err == nil, err
 }

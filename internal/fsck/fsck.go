@@ -3,6 +3,7 @@ package fsck
 
 import (
 	"fmt"
+	"path/filepath"
 
 	"github.com/nyasuto/pit/internal/objects"
 	"github.com/nyasuto/pit/internal/repo"
@@ -49,6 +50,9 @@ func Check(r *repo.Repo) ([]Problem, error) {
 		broken: make(map[hash.SHA1]bool),
 	}
 	for _, path := range unknown {
+		if rel, err := filepath.Rel(r.Root, path); err == nil {
+			path = rel
+		}
 		c.report(path, "not an object file")
 	}
 	for _, h := range hashes {

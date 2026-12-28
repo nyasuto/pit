@@ -104,8 +104,9 @@ func (s *Store) Write(o object) error {
 	}
 	// 名前が内容のハッシュなので、正しく読めるものがあれば書く必要がない。
 	// 壊れて読めないものが残っていたら、下で正しい内容に置き換える。
-	if _, err := s.ReadVerified(o.Hash); err == nil {
-		return nil
+	intact, err := s.intact(o.Hash)
+	if intact || err != nil {
+		return err
 	}
 
 	// zlib で圧縮
@@ -121,6 +122,27 @@ func (s *Store) Write(o object) error {
 
 	// Git は0444で置くことが多い（読み取り専用）
 	return atomicfile.Write(s.path(o.Hash), buf.Bytes(), 0o444)
+}
+
+// intact は、h のオブジェクトがあって、壊れずに読めるかを返す。
+// 大きなファイルでもメモリを使わないように、中身をためずにハッシュだけを計算する。
+// 権限がなくて確かめられないときはエラーにする。ほかの人のものを置き換えないため。
+func (s *Store) intact(h hash.SHA1) (bool, error) {
+	f, err := os.Open(s.path(h))
+	if errors.Is(err, fs.ErrPermission) {
+		return false, err
+	}
+	if err != nil {
+		return false, nil
+	}
+	defer func() { _ = f.Close() }()
+
+	zr, err := zlib.NewReader(f)
+	if err != nil {
+		return false, nil
+	}
+	got, err := hash.SumReader(zr)
+	return err == nil && got == h, nil
 }
 
 // List は保存されている全オブジェクトのハッシュを、小さい順に返す。

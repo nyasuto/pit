@@ -100,7 +100,7 @@ func Test_Fsck_Problems(t *testing.T) {
 }
 
 func Test_Fsck_OutsideRepository(t *testing.T) {
-	r := &repo{t: t, dir: t.TempDir()}
+	r := outsideRepository(t)
 	r.fails("fsck")
 }
 

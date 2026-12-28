@@ -154,7 +154,7 @@ func (s *Store) Update(name string, h hash.SHA1) error {
 	} else if err := validate(name); err != nil {
 		return err
 	}
-	return atomicfile.Write(s.path(name), []byte(h.String()+"\n"), 0o644)
+	return atomicfile.Write(s.path(name), []byte(h.String()+"\n"), 0o666)
 }
 
 // Resolve は、完全なハッシュ、参照の名前、短縮ハッシュの順に試して、

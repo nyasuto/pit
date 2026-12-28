@@ -2,8 +2,8 @@ package main
 
 import (
 	"fmt"
+	"math/rand/v2"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -49,6 +49,26 @@ func Test_Save_ReportsWriteFailure(t *testing.T) {
 		r.blockObject(root)
 		r.failsQuietly("write-tree")
 	})
+	t.Run("ファイルの途中", func(t *testing.T) {
+		// 置き場所は作れるが、書いている途中で容量が足りなくなる場合
+		r := newRepo(t)
+		noise := make([]byte, 1<<20) // 圧縮しても小さくならない内容
+		_, _ = rand.NewChaCha8([32]byte{}).Read(noise)
+		r.write("big", string(noise))
+		blob := r.ok("hash-object", "big")
+
+		res := r.runCommand(r.shell("trap '' XFSZ; ulimit -f 100", "hash-object", "-w", "big"))
+		assert.NotEqual(t, 0, res.code)
+		assert.Contains(t, res.stderr, "file too large")
+		assert.Empty(t, res.stdout)
+		assert.NoFileExists(t, r.objectPath(blob))
+	})
+	t.Run("参照", func(t *testing.T) {
+		r, _, _, root := newFiles(t)
+		commit := r.ok("commit-tree", root, "-m", "m")
+		r.write(".pit/refs/heads/main/x", commit+"\n") // main を空でないディレクトリにする
+		r.failsQuietly("update-ref", "HEAD", commit)
+	})
 	t.Run("commit", func(t *testing.T) {
 		r, _, _, root := newFiles(t)
 		dirs, err := os.ReadDir(filepath.Join(r.dir, ".pit", "objects"))
@@ -80,6 +100,23 @@ func (r *repo) failsQuietly(args ...string) {
 	assert.NotEqual(r.t, 0, res.code, "pit %v", args)
 	assert.Empty(r.t, res.stdout, "pit %v", args)
 	assert.NotEmpty(r.t, res.stderr, "pit %v", args)
+}
+
+func Test_Save_DoesNotReplaceUnreadableObject(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root は権限の検査を受けない")
+	}
+	r := newRepo(t)
+	r.write("a.txt", "hello\n")
+	path := r.objectPath(r.ok("hash-object", "-w", "a.txt"))
+	require.NoError(t, os.Chmod(path, 0))
+	before, err := os.Stat(path)
+	require.NoError(t, err)
+
+	r.failsQuietly("hash-object", "-w", "a.txt")
+	after, err := os.Stat(path)
+	require.NoError(t, err)
+	assert.True(t, os.SameFile(before, after), "ほかの人だけが読めるオブジェクトかもしれない")
 }
 
 func Test_Save_RepairsBrokenObject(t *testing.T) {
@@ -116,12 +153,9 @@ func Test_Save_RepairsBrokenObject(t *testing.T) {
 
 func Test_Save_FollowsUmask(t *testing.T) {
 	r := newRepo(t)
-	pit := r.command()
 	umask := func(mask string, args ...string) string {
 		t.Helper()
-		cmd := exec.Command("sh", append([]string{"-c", "umask " + mask + `; exec "$0" "$@"`, pit.Path}, args...)...)
-		cmd.Dir, cmd.Env = pit.Dir, pit.Env
-		res := r.runCommand(cmd)
+		res := r.runCommand(r.shell("umask "+mask, args...))
 		require.Equal(t, 0, res.code, res.stderr)
 		return strings.TrimSuffix(res.stdout, "\n")
 	}
@@ -131,13 +165,17 @@ func Test_Save_FollowsUmask(t *testing.T) {
 		return fmt.Sprintf("%o", info.Mode().Perm())
 	}
 
-	for _, tt := range []struct{ umask, object, ref string }{
-		{"022", "444", "644"},
-		{"077", "400", "600"},
+	// どの値も git と同じ
+	for _, tt := range []struct{ umask, object, dir, ref string }{
+		{"022", "444", "755", "644"},
+		{"077", "400", "700", "600"},
+		{"002", "444", "775", "664"},
 	} {
+		blobDir := func(blob string) string { return filepath.Dir(r.objectPath(blob)) }
 		r.write("a.txt", "umask "+tt.umask+"\n")
 		blob := umask(tt.umask, "hash-object", "-w", "a.txt")
 		assert.Equal(t, tt.object, mode(r.objectPath(blob)), "umask %s", tt.umask)
+		assert.Equal(t, tt.dir, mode(blobDir(blob)), "umask %s", tt.umask)
 
 		commit := umask(tt.umask, "commit-tree", umask(tt.umask, "write-tree"), "-m", "m")
 		umask(tt.umask, "update-ref", "HEAD", commit)

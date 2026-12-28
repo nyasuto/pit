@@ -29,7 +29,9 @@ pit/
 │   └── *.go                 # 各コマンド
 ├── internal/
 │   ├── repo/                # .pit を探し、保存先をまとめて渡す
-│   │   └── repo.go
+│   │   ├── repo.go          # .pit を探して開く
+│   │   ├── init.go          # .pit を作る
+│   │   └── owner.go         # 他人の .pit を使わない
 │   ├── objects/             # Git Objects (Blob, Tree, Commit)
 │   │   ├── blob.go
 │   │   ├── tree.go
@@ -70,7 +72,7 @@ pit cat-file <hash>       # オブジェクトの内容を表示
 **目標**: 最小限のGit操作を可能に
 
 - [x] `pit init` - リポジトリ初期化
-- [x] `pit write-tree` - 今のディレクトリをTree Objectとして保存
+- [x] `pit write-tree` - リポジトリ全体をTree Objectとして保存
 - [x] `pit commit-tree` / `pit update-ref` / `pit rev-parse` - 手動でのコミットと参照の操作
 - [x] `pit log` - コミット履歴表示
 - [x] `pit fsck` - 保管内容の検査
@@ -150,7 +152,7 @@ echo "Hello, Pit!" > hello.txt
 
 ### 履歴を作る
 
-`pit add` と `pit commit` はまだないので、今のディレクトリ全体を手動でコミットします。
+`pit add` と `pit commit` はまだないので、リポジトリ全体を手動でコミットします。
 
 ```bash
 # 最初のコミットには親がない
@@ -169,6 +171,9 @@ pit fsck                     # 壊れた内容や切れたつながりを "ハ�
 
 git と同じく、サブディレクトリからも使えます。`.pit` は親ディレクトリへさかのぼって探し、
 `write-tree` はどこで実行してもリポジトリ全体を対象にします。リポジトリの外ではエラーになります。
+
+ほかの利用者が持つリポジトリは、git と同じく使わずにエラーにします。信用できる場所なら、
+環境変数 `PIT_SAFE_DIRECTORY` にリポジトリの最上位の絶対パス（全部なら `*`）を入れてください。
 
 `-m` を複数付けると、空行で区切った段落になります（1つ目が題名、2つ目からが本文）。
 

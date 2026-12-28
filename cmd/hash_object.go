@@ -31,39 +31,41 @@ func (cmd *HashObjectCmd) Run() error {
 		return err
 	}
 
-	var data []byte
-	var err error
-
-	if cmd.Stdin {
-		data, err = io.ReadAll(os.Stdin)
-		if err != nil {
-			return fmt.Errorf("failed to read from stdin: %w", err)
-		}
-	} else {
-		data, err = os.ReadFile(cmd.File)
-		if err != nil {
-			return fmt.Errorf("failed to read file %q: %w", cmd.File, err)
-		}
-	}
-
-	return cmd.processData(data)
-}
-
-func (cmd *HashObjectCmd) processData(data []byte) error {
-	// blobオブジェクト作成
-	blob := objects.NewBlob(data)
-
-	// -w オプションが指定されていれば保存
+	// 保存できない場所なら、標準入力を読み終える前に知らせる
+	var store *objects.Store
 	if cmd.Write {
 		r, err := repo.Find(".")
 		if err != nil {
 			return err
 		}
-		if err := r.Objects.Write(blob); err != nil {
+		store = r.Objects
+	}
+
+	data, err := cmd.read()
+	if err != nil {
+		return err
+	}
+	blob := objects.NewBlob(data)
+	if store != nil {
+		if err := store.Write(blob); err != nil {
 			return fmt.Errorf("failed to write object: %w", err)
 		}
 	}
-
-	// ハッシュ値を出力
 	return printLine(blob.Hash)
+}
+
+// read は、標準入力かファイルの中身を返す。
+func (cmd *HashObjectCmd) read() ([]byte, error) {
+	if cmd.Stdin {
+		data, err := io.ReadAll(os.Stdin)
+		if err != nil {
+			return nil, fmt.Errorf("failed to read from stdin: %w", err)
+		}
+		return data, nil
+	}
+	data, err := os.ReadFile(cmd.File)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read file %q: %w", cmd.File, err)
+	}
+	return data, nil
 }
