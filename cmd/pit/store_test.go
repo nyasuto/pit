@@ -73,3 +73,30 @@ func Test_WriteTree_ReportsBrokenStore(t *testing.T) {
 
 	assert.Contains(t, r.fails("write-tree"), "a.txt")
 }
+
+func Test_CatFile_RoundTrip(t *testing.T) {
+	tests := []struct {
+		name    string
+		content string
+	}{
+		{"改行で終わる", "hello\n"},
+		{"改行で終わらない", "hello"},
+		{"空", ""},
+		{"日本語", "速報: よろず商店が復旧\n"},
+		{"NULを含むバイナリ", "\x00\xff\x89PNG\r\n\x00\x00blob 6\x00"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := newRepo(t)
+			r.write("f", tt.content)
+			hash := r.ok("hash-object", "-w", "f")
+
+			for _, args := range [][]string{{"cat-file", "-p", hash}, {"cat-file", hash}} {
+				res := r.run(args...)
+				assert.Equal(t, 0, res.code)
+				assert.Equal(t, tt.content, res.stdout)
+			}
+			assert.Equal(t, "blob", r.ok("cat-file", "-t", hash))
+		})
+	}
+}

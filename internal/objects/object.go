@@ -40,7 +40,7 @@ const gitObjectsDir = ".pit/objects"
 type object struct {
 	Type ObjectType // Type of the object (e.g., "blob", "tree", "commit")
 	Hash hash.SHA1  // SHA1 hash of the object
-	Data []byte     // Raw data of the object
+	Data []byte     // ヘッダー（"種類 長さ\0"）を含む、保存する形そのままの内容
 }
 
 func New(t ObjectType, data []byte) object {
@@ -58,21 +58,18 @@ func New(t ObjectType, data []byte) object {
 	}
 }
 
+// Content はヘッダーを除いた中身を返す。
+func (o *object) Content() []byte {
+	return o.Data[bytes.IndexByte(o.Data, 0)+1:]
+}
+
 func (o *object) String() string {
-	switch o.Type {
-	case ObjectTypeBlob:
-		// blobは生データ（ヘッダー除去済み）
-		return fmt.Sprintf("%s", o.Data)
-	case ObjectTypeTree:
-		// treeは人間が読める形式に変換
+	if o.Type == ObjectTypeTree {
+		// treeはハッシュがバイナリなので、人間が読める形式に変換
 		return formatTreeContent(o.Data)
-	case ObjectTypeCommit:
-		// commitも人間が読める形式
-		//return extractContentFromData(o.Data)
-	default:
-		return string(o.Data)
 	}
-	return fmt.Sprintf("Object Type: %s, Hash: %s, Data Length: %d", o.Type, o.Hash.String(), len(o.Data))
+	// blobとcommitは保存した中身をそのまま返す
+	return string(o.Content())
 }
 
 func formatTreeContent(data []byte) string {
