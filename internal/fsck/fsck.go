@@ -2,8 +2,10 @@
 package fsck
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	"github.com/nyasuto/pit/internal/objects"
 	"github.com/nyasuto/pit/internal/repo"
@@ -28,16 +30,19 @@ type checker struct {
 	repo     *repo.Repo
 	types    map[hash.SHA1]objects.ObjectType // 無事だったオブジェクトの種類
 	broken   map[hash.SHA1]bool               // あるけれど壊れているオブジェクト
+	packed   bool                             // packfile があり、ないオブジェクトを断定できない
 	links    []link
 	problems []Problem
 }
 
 // Check は r の全オブジェクトと全参照を調べる。
-// 問題は Problem として最後まで集め、error は調べられなかったときだけ返す。
+// 問題は Problem として最後まで集め、error は調べられないものがあったときだけ返す。
+// packfile があるときは、それ以外を調べた結果と objects.ErrPackUnsupported の両方を返す。
 func Check(r *repo.Repo) ([]Problem, error) {
-	hashes, unknown, err := r.Objects.List()
-	if err != nil {
-		return nil, err
+	hashes, unknown, listErr := r.Objects.List()
+	packed := errors.Is(listErr, objects.ErrPackUnsupported)
+	if listErr != nil && !packed {
+		return nil, listErr
 	}
 	names, err := r.Refs.List()
 	if err != nil {
@@ -48,6 +53,7 @@ func Check(r *repo.Repo) ([]Problem, error) {
 		repo:   r,
 		types:  make(map[hash.SHA1]objects.ObjectType, len(hashes)),
 		broken: make(map[hash.SHA1]bool),
+		packed: packed,
 	}
 	for _, path := range unknown {
 		if rel, err := filepath.Rel(r.Root, path); err == nil {
@@ -67,7 +73,7 @@ func Check(r *repo.Repo) ([]Problem, error) {
 		c.checkRef(name)
 	}
 	c.checkHead()
-	return c.problems, nil
+	return c.problems, listErr
 }
 
 func (c *checker) report(subject, reason string) {
@@ -112,14 +118,25 @@ func inspect(store *objects.Store, h hash.SHA1) ([]link, objects.ObjectType, err
 			return nil, "", err
 		}
 		links = append(links, link{h, commit.Tree, objects.ObjectTypeTree, "tree"})
-		if commit.Parents != nil {
-			links = append(links, link{h, *commit.Parents, objects.ObjectTypeCommit, "parent"})
+		for _, parent := range commit.Parents {
+			links = append(links, link{h, parent, objects.ObjectTypeCommit, "parent"})
 		}
+	case objects.ObjectTypeTag:
+		target, targetType, err := objects.ParseTagTarget(obj.Content())
+		if err != nil {
+			return nil, "", err
+		}
+		links = append(links, link{h, target, targetType, "object"})
 	default:
 		return nil, "", fmt.Errorf("unknown object type %q", obj.Type)
 	}
 	return links, obj.Type, nil
 }
+
+const branchPrefix = "refs/heads/"
+
+// anyType は、どの種類のオブジェクトを指してもよいことを表す。
+const anyType objects.ObjectType = "object"
 
 // target は、指す先に問題があればその理由を返す。
 func (c *checker) target(h hash.SHA1, want objects.ObjectType) string {
@@ -128,9 +145,12 @@ func (c *checker) target(h hash.SHA1, want objects.ObjectType) string {
 	}
 	got, ok := c.types[h]
 	if !ok {
+		if c.packed {
+			return "" // packfile の中にあるかもしれない
+		}
 		return fmt.Sprintf("%s %s is missing", want, h)
 	}
-	if got != want {
+	if want != anyType && got != want {
 		return fmt.Sprintf("%s is a %s, not a %s", h, got, want)
 	}
 	return ""
@@ -142,7 +162,12 @@ func (c *checker) checkRef(name string) {
 		c.report(name, err.Error())
 		return
 	}
-	if reason := c.target(h, objects.ObjectTypeCommit); reason != "" {
+	// git と同じく、コミットに限るのは HEAD とブランチだけ
+	want := anyType
+	if name == "HEAD" || strings.HasPrefix(name, branchPrefix) {
+		want = objects.ObjectTypeCommit
+	}
+	if reason := c.target(h, want); reason != "" {
 		c.report(name, reason)
 	}
 }
@@ -154,8 +179,12 @@ func (c *checker) checkHead() {
 		c.report("HEAD", err.Error())
 		return
 	}
-	// ブランチを指しているときは、参照の側ですでに調べている
-	if name == "HEAD" {
+	switch {
+	case name == "HEAD":
 		c.checkRef(name)
+	case !strings.HasPrefix(name, branchPrefix):
+		c.report("HEAD", fmt.Sprintf("points to %s, not a branch", name))
+	default:
+		// ブランチは、参照の側ですでに調べている
 	}
 }

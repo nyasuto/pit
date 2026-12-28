@@ -1,6 +1,7 @@
 package objects
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -15,35 +16,56 @@ func newTestCommit(t *testing.T, message string) *Commit {
 	t.Helper()
 	tree, err := hash.Parse(emptyTree)
 	require.NoError(t, err)
-	commit := NewCommit(tree, message)
-	commit.Author = Person{
+	return NewCommit(tree, nil, Person{
 		Name:     "山田 太郎",
 		Email:    "taro@example.com",
 		When:     time.Unix(1798427849, 0),
 		TimeZone: "+0900",
-	}
-	return commit
+	}, message)
 }
 
-func Test_ParseCommit_RoundTrip(t *testing.T) {
-	parent, err := hash.Parse("ce013625030ba8dba906f756967f9e9ca394464a")
+func Test_ParseCommit(t *testing.T) {
+	commit := newTestCommit(t, "題名\n\n本文\n")
+	got, err := ParseCommit(commit.Serialize())
 	require.NoError(t, err)
+	assert.Equal(t, commit.Tree, got.Tree)
+	assert.Empty(t, got.Parents)
+	assert.Equal(t, commit.Message, got.Message)
+	assert.Equal(t, commit.Author.Name, got.Author.Name)
+	assert.Equal(t, commit.Author.Email, got.Author.Email)
+	assert.Equal(t, "2026-12-28T12:17:29+09:00", got.Author.When.Format(time.RFC3339))
+}
 
-	for _, withParent := range []bool{false, true} {
-		commit := newTestCommit(t, "題名\n\n本文\n")
-		if withParent {
-			commit.Parents = &parent
-		}
-
-		got, err := ParseCommit(commit.Serialize())
-		require.NoError(t, err)
-		assert.Equal(t, commit.Tree, got.Tree)
-		assert.Equal(t, commit.Parents, got.Parents)
-		assert.Equal(t, commit.Message, got.Message)
-		assert.Equal(t, commit.Author.Name, got.Author.Name)
-		assert.Equal(t, commit.Author.Email, got.Author.Email)
-		assert.Equal(t, "2026-12-28T12:17:29+09:00", got.Author.When.Format(time.RFC3339))
-		assert.Equal(t, commit.Serialize(), got.Serialize())
+// 読んで書き直したときに、知らない情報が黙って消えないことを確かめる。
+func Test_ParseCommit_RoundTrip(t *testing.T) {
+	const (
+		tree    = "tree " + emptyTree + "\n"
+		parent1 = "parent ce013625030ba8dba906f756967f9e9ca394464a\n"
+		parent2 = "parent e69de29bb2d1d6434b8b29ae775ad8c2e48c5391\n"
+		author  = "author A <a@x> 1 +0900\n"
+		commit  = "committer B <b@x> 2 -0330\n"
+	)
+	tests := []struct {
+		name    string
+		content string
+		parents int
+	}{
+		{"最初のコミット", tree + author + commit + "\nm\n", 0},
+		{"親が1つ", tree + parent1 + author + commit + "\nm\n", 1},
+		{"マージ", tree + parent1 + parent2 + author + commit + "\nm\n", 2},
+		{"ほかのヘッダー", tree + author + commit + "encoding EUC-JP\ngpgsig -----BEGIN\n \n abc\n -----END\n\nm\n", 0},
+		{"改行で終わらないメッセージ", tree + author + commit + "\nm", 0},
+		{"空のメッセージ", tree + author + commit + "\n", 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := ParseCommit([]byte(tt.content))
+			require.NoError(t, err)
+			assert.Len(t, got.Parents, tt.parents)
+			assert.Equal(t, "A", got.Author.Name)
+			assert.Equal(t, "B", got.Committer.Name)
+			assert.Equal(t, tt.content, string(got.Serialize()))
+		})
 	}
 }
 
@@ -52,19 +74,22 @@ func Test_ParseCommit_Errors(t *testing.T) {
 		tree   = "tree " + emptyTree + "\n"
 		parent = "parent ce013625030ba8dba906f756967f9e9ca394464a\n"
 		author = "author A <a@x> 1 +0000\n"
+		commit = "committer A <a@x> 1 +0000\n"
 	)
 	tests := []struct {
 		name    string
 		content string
 	}{
 		{"空", ""},
-		{"メッセージの前の空行がない", tree + author},
-		{"treeがない", author + "\nm\n"},
-		{"treeのハッシュが短い", "tree 4b825d\n" + author + "\nm\n"},
-		{"authorがない", tree + "\nm\n"},
-		{"authorに日時がない", tree + "author A <a@x>\n\nm\n"},
-		{"authorの日時が数字でない", tree + "author A <a@x> now +0000\n\nm\n"},
-		{"親が2つ", tree + parent + parent + author + "\nm\n"},
+		{"ヘッダーの途中で切れている", tree + author + strings.TrimSuffix(commit, "\n")},
+		{"treeがない", author + commit + "\nm\n"},
+		{"treeのハッシュが短い", "tree 4b825d\n" + author + commit + "\nm\n"},
+		{"authorがない", tree + commit + "\nm\n"},
+		{"committerがない", tree + author + "\nm\n"},
+		{"authorに日時がない", tree + "author A <a@x>\n" + commit + "\nm\n"},
+		{"authorの日時が数字でない", tree + "author A <a@x> now +0000\n" + commit + "\nm\n"},
+		{"親がauthorの後にある", tree + author + parent + commit + "\nm\n"},
+		{"親のハッシュが短い", tree + "parent ce01\n" + author + commit + "\nm\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -74,7 +99,7 @@ func Test_ParseCommit_Errors(t *testing.T) {
 	}
 }
 
-func Test_CommitSerialize_TrailingNewline(t *testing.T) {
+func Test_NewCommit_TrailingNewline(t *testing.T) {
 	with := newTestCommit(t, "m\n").Serialize()
 	without := newTestCommit(t, "m").Serialize()
 	assert.Equal(t, with, without)
@@ -91,6 +116,7 @@ func Test_CommitValidate(t *testing.T) {
 		{"名前が空", func(c *Commit) { c.Author.Name = " " }},
 		{"メールが空", func(c *Commit) { c.Author.Email = "" }},
 		{"名前に改行", func(c *Commit) { c.Author.Name = "A\nB" }},
+		{"committerに改行", func(c *Commit) { c.Committer.Name = "A\nB" }},
 		{"メールに山括弧", func(c *Commit) { c.Author.Email = "a>b" }},
 		{"メッセージが空", func(c *Commit) { c.Message = "\n" }},
 		{"メッセージにNUL", func(c *Commit) { c.Message = "a\x00b" }},

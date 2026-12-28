@@ -150,7 +150,8 @@ func (r *repo) git(args ...string) string {
 	// GIT_CONFIG_GLOBAL だけでは、既定の場所にある個人の ignore は止まらない
 	cmd := exec.Command("git", append([]string{"-c", "core.excludesFile=/dev/null"}, args...)...)
 	cmd.Dir = r.dir
-	cmd.Env = append(environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+	cmd.Env = append(environ(), r.env...)
+	cmd.Env = append(cmd.Env, "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
 	out, err := cmd.CombinedOutput()
 	require.NoError(r.t, err, "git %v: %s", args, out)
 	return strings.TrimSuffix(string(out), "\n")

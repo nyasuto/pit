@@ -1,10 +1,10 @@
 package cmd
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"os/user"
+	"slices"
 	"strings"
 
 	"github.com/nyasuto/pit/internal/objects"
@@ -15,17 +15,10 @@ import (
 // commit-tree command
 type CommitTreeCmd struct {
 	Tree        string   `arg:"" help:"Tree to commit"`
-	Parent      []string `short:"p" sep:"none" help:"Parent commit (omit for the first commit)"`
+	Parent      []string `short:"p" sep:"none" help:"Parent commit (omit for the first commit, repeat for a merge)"`
 	Message     []string `short:"m" sep:"none" required:"" help:"Commit message (repeat for more paragraphs)"`
 	AuthorName  string   `env:"PIT_AUTHOR_NAME" help:"Author name (default: login name)"`
 	AuthorEmail string   `env:"PIT_AUTHOR_EMAIL" help:"Author email (default: login name@host name)"`
-}
-
-func (cmd *CommitTreeCmd) Validate() error {
-	if len(cmd.Parent) > 1 {
-		return errors.New("only one parent is supported")
-	}
-	return nil
 }
 
 func (cmd *CommitTreeCmd) Run() error {
@@ -45,25 +38,28 @@ func (cmd *CommitTreeCmd) Run() error {
 		return fmt.Errorf("object %s is a %s, not a tree", tree, treeObj.Type)
 	}
 
-	// 空の -p は、親の取得に失敗した印なので、最初のコミットとは扱わない
-	var parent *hash.SHA1
-	if len(cmd.Parent) == 1 {
-		h, err := r.Refs.Resolve(cmd.Parent[0])
+	var parents []hash.SHA1
+	for _, rev := range cmd.Parent {
+		// 空の -p は、親の取得に失敗した印なので、親なしとは扱わずエラーになる
+		h, err := r.Refs.Resolve(rev)
 		if err != nil {
 			return fmt.Errorf("parent: %w", err)
 		}
 		if _, err := r.Objects.ReadCommit(h); err != nil {
 			return fmt.Errorf("parent: %w", err)
 		}
-		parent = &h
+		if slices.Contains(parents, h) {
+			fmt.Fprintf(os.Stderr, "%s: duplicate parent %s ignored\n", os.Args[0], h)
+			continue
+		}
+		parents = append(parents, h)
 	}
 
 	name, email, err := cmd.author()
 	if err != nil {
 		return err
 	}
-	commit := objects.NewCommitWithParent(tree, parent, joinMessages(cmd.Message))
-	commit.SetAuthor(name, email)
+	commit := objects.NewCommit(tree, parents, objects.NewPerson(name, email), joinMessages(cmd.Message))
 	if err := commit.Validate(); err != nil {
 		return err
 	}
