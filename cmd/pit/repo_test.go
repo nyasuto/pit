@@ -60,6 +60,7 @@ func Test_IncompleteRepository(t *testing.T) {
 	outer.write("sub/a.txt", "hello\n")
 	r := outer.in("sub")
 	r.write(".pit/config", "[user]\n\tname = A\n")
+	require.NoError(t, os.Symlink("refs/heads/none", filepath.Join(r.dir, ".pit", "HEAD"))) // 行き先のないリンク
 
 	// 黙って外側のリポジトリを使うと、どこに保存したか分からなくなる
 	assert.Contains(t, r.fails("hash-object", "-w", "a.txt"), "pit init")
@@ -118,17 +119,49 @@ func Test_OtherUsersRepository(t *testing.T) {
 	assert.Contains(t, r.fails("hash-object", "-w", "a.txt"), "another user")
 	assert.Contains(t, r.in("sub").fails("write-tree"), "another user")
 	assert.Contains(t, r.fails("init"), "another user")
+}
 
-	if os.Geteuid() == 0 {
+// 持ち主を変えられる root でだけ試せる場合。
+func Test_OtherUsersRepository_AsRoot(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("持ち主を変えられるのは root だけ")
+	}
+	giveAway := func(t *testing.T, path string) {
+		require.NoError(t, os.Lchown(path, 65534, 65534))
+	}
+
+	t.Run("最上位が他人のもの", func(t *testing.T) {
+		r := newRepo(t)
+		giveAway(t, r.dir)
+		assert.Contains(t, r.fails("write-tree"), "another user")
+	})
+	t.Run("リンクだけが他人のもの", func(t *testing.T) {
+		r := newRepo(t)
+		require.NoError(t, os.Rename(filepath.Join(r.dir, ".pit"), filepath.Join(r.dir, "mine")))
+		require.NoError(t, os.Symlink("mine", filepath.Join(r.dir, ".pit")))
+		r.ok("write-tree")
+		giveAway(t, filepath.Join(r.dir, ".pit"))
+		assert.Contains(t, r.fails("write-tree"), "another user")
+	})
+	t.Run("initは何も残さず断る", func(t *testing.T) {
+		r := &repo{t: t, dir: t.TempDir()}
+		giveAway(t, r.dir)
+		assert.Contains(t, r.fails("init"), "another user")
+		assert.NoDirExists(t, filepath.Join(r.dir, ".pit"))
+	})
+	t.Run("許可した場所", func(t *testing.T) {
+		r := &repo{t: t, dir: t.TempDir()}
+		giveAway(t, r.dir)
 		root, err := filepath.EvalSymlinks(r.dir)
 		require.NoError(t, err)
-		for _, safe := range []string{root, "*"} {
-			r.env = []string{"PIT_SAFE_DIRECTORY=" + safe}
-			r.ok("write-tree")
-		}
+
 		r.env = []string{"PIT_SAFE_DIRECTORY=/elsewhere"}
-		r.fails("write-tree")
-	}
+		r.fails("init")
+		r.env = []string{"PIT_SAFE_DIRECTORY=" + root}
+		r.ok("init")
+		r.env = []string{"PIT_SAFE_DIRECTORY=*"}
+		r.ok("write-tree")
+	})
 }
 
 func Test_UpdateRef_BrokenHeadIsNotOverwritten(t *testing.T) {

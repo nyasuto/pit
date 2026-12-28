@@ -86,6 +86,9 @@ func MkdirAll(dir string) error {
 
 func syncDir(dir string) error {
 	d, err := os.Open(dir)
+	if errors.Is(err, fs.ErrPermission) {
+		return nil // 書けても読めないディレクトリは、開けないので同期できない
+	}
 	if err != nil {
 		return err
 	}

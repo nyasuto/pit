@@ -33,3 +33,9 @@ jobs:
     # git との照合（MatchesGit）と、保存中の強制終了（Crash）もここで動く
     - name: Test
       run: go test -v ./...
+
+    # 他人が持つリポジトリの用意には、持ち主を変える権限が要る
+    - name: Test (root)
+      run: |
+        go test -c -o "$RUNNER_TEMP/pit.test" ./cmd/pit
+        sudo "$RUNNER_TEMP/pit.test" -test.v -test.run AsRoot

@@ -111,7 +111,10 @@ func (r *repo) fails(args ...string) string {
 func outsideRepository(t *testing.T) *repo {
 	t.Helper()
 	r := &repo{t: t, dir: t.TempDir()}
-	for dir := r.dir; dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+	// pit はシンボリックリンクをたどった先の親を探すので、同じ場所を調べる
+	real, err := filepath.EvalSymlinks(r.dir)
+	require.NoError(t, err)
+	for dir := real; dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
 		if _, err := os.Lstat(filepath.Join(dir, ".pit")); err == nil {
 			t.Fatalf("%s に .pit があるので、リポジトリの外の動作を試せない。TMPDIR を変えてください", dir)
 		}

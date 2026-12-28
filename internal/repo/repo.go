@@ -56,7 +56,7 @@ func Find(start string) (*Repo, error) {
 // open は root のリポジトリを使えるようにする。
 func open(root string) (*Repo, error) {
 	pitDir := filepath.Join(root, DirName)
-	if err := checkOwner(root, pitDir); err != nil {
+	if err := checkOwner(root); err != nil {
 		return nil, err
 	}
 	// 作りかけの .pit を飛ばして親を使うと、思わぬリポジトリに保存するので、ここで止める

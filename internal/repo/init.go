@@ -30,13 +30,11 @@ func Init(dir string) (*Repo, error) {
 	if root, err = filepath.EvalSymlinks(root); err != nil {
 		return nil, err
 	}
-	pitDir := filepath.Join(root, DirName)
-
-	if _, err := os.Stat(pitDir); err == nil {
-		if err := checkOwner(root, pitDir); err != nil {
-			return nil, err
-		}
+	// 作ってから断ると、使えない .pit が残ってしまうので、先に確かめる
+	if err := checkOwner(root); err != nil {
+		return nil, err
 	}
+	pitDir := filepath.Join(root, DirName)
 	initialized, err := isInitialized(pitDir)
 	if err != nil {
 		return nil, err
@@ -53,8 +51,6 @@ func Init(dir string) (*Repo, error) {
 	files := []struct{ name, content string }{
 		{"config", defaultConfig},
 		{"description", "Unnamed repository; edit this file 'description' to name the repository.\n"},
-		// HEAD があれば初期化が終わったと見なすので、必ず最後に作る
-		{"HEAD", "ref: refs/heads/main\n"},
 	}
 	for _, file := range files {
 		path := filepath.Join(pitDir, file.name)
@@ -66,6 +62,10 @@ func Init(dir string) (*Repo, error) {
 		if err := atomicfile.Write(path, []byte(file.content), 0o666); err != nil {
 			return nil, err
 		}
+	}
+	// HEAD があれば初期化が終わったと見なすので、必ず最後に作る
+	if err := atomicfile.Write(filepath.Join(pitDir, "HEAD"), []byte("ref: refs/heads/main\n"), 0o666); err != nil {
+		return nil, err
 	}
 	return open(root)
 }
