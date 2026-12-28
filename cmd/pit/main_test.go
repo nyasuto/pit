@@ -1,0 +1,101 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// テスト用の実行ファイル自身を pit として起動し直し、終了コードまで確かめる。
+const runAsPitEnv = "PIT_TEST_RUN_AS_PIT"
+
+func TestMain(m *testing.M) {
+	if os.Getenv(runAsPitEnv) == "1" {
+		main()
+		return
+	}
+	os.Exit(m.Run())
+}
+
+type result struct {
+	stdout string
+	stderr string
+	code   int
+}
+
+type repo struct {
+	t   *testing.T
+	dir string
+	env []string
+}
+
+// newRepo は空のディレクトリで pit init を済ませる。
+func newRepo(t *testing.T) *repo {
+	t.Helper()
+	r := &repo{t: t, dir: t.TempDir()}
+	r.ok("init")
+	return r
+}
+
+func (r *repo) run(args ...string) result {
+	r.t.Helper()
+	cmd := exec.Command(os.Args[0], args...)
+	cmd.Dir = r.dir
+	cmd.Env = append(os.Environ(), runAsPitEnv+"=1")
+	cmd.Env = append(cmd.Env, r.env...)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	err := cmd.Run()
+	if _, isExit := err.(*exec.ExitError); err != nil && !isExit {
+		r.t.Fatalf("pit %v: %v", args, err)
+	}
+	return result{stdout.String(), stderr.String(), cmd.ProcessState.ExitCode()}
+}
+
+// ok は成功するはずのコマンドを実行し、末尾の改行を除いた標準出力を返す。
+func (r *repo) ok(args ...string) string {
+	r.t.Helper()
+	res := r.run(args...)
+	require.Equal(r.t, 0, res.code, "pit %v: %s", args, res.stderr)
+	return strings.TrimSuffix(res.stdout, "\n")
+}
+
+// fails は失敗するはずのコマンドを実行し、標準エラー出力を返す。
+func (r *repo) fails(args ...string) string {
+	r.t.Helper()
+	res := r.run(args...)
+	require.NotEqual(r.t, 0, res.code, "pit %v は失敗するはず: %s", args, res.stdout)
+	assert.NotEmpty(r.t, res.stderr)
+	return res.stderr
+}
+
+func (r *repo) write(name, content string) {
+	r.t.Helper()
+	path := filepath.Join(r.dir, name)
+	require.NoError(r.t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(r.t, os.WriteFile(path, []byte(content), 0o644))
+}
+
+// git は本家の git を、個人の設定を読ませずに実行する。
+func (r *repo) git(args ...string) string {
+	r.t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		r.t.Skip("git がないので照合を飛ばす")
+	}
+	cmd := exec.Command("git", args...)
+	cmd.Dir = r.dir
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+	out, err := cmd.CombinedOutput()
+	require.NoError(r.t, err, "git %v: %s", args, out)
+	return strings.TrimSuffix(string(out), "\n")
+}
+
+func (r *repo) objectPath(hash string) string {
+	return filepath.Join(r.dir, ".pit", "objects", hash[:2], hash[2:])
+}

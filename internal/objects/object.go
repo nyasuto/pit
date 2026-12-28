@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"compress/zlib"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/nyasuto/pit/internal/atomicfile"
 	"github.com/nyasuto/pit/pkg/hash"
 )
 
@@ -182,8 +185,10 @@ func Write(o object) (name string, err error) {
 	}
 	dir := filepath.Join(gitObjectsDir, hex[:2])
 	path := filepath.Join(dir, hex[2:])
-	// ディレクトリ作成
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	// 名前が内容のハッシュなので、すでにあれば書く必要がない
+	if _, err := os.Stat(path); err == nil {
+		return path, nil
+	} else if !errors.Is(err, fs.ErrNotExist) {
 		return "", err
 	}
 	// zlib で圧縮
@@ -198,9 +203,9 @@ func Write(o object) (name string, err error) {
 	}
 
 	// Git は0444で置くことが多い（読み取り専用）
-	if err := os.WriteFile(path, buf.Bytes(), 0o444); err != nil {
+	if err := atomicfile.Write(path, buf.Bytes(), 0o444); err != nil {
 		return "", err
 	}
 
-	return path, err
+	return path, nil
 }
