@@ -64,8 +64,9 @@ pit/
 
 **コマンド**:
 ```bash
-pit hash-object <file>    # ファイルをBlob Objectとして保存
-pit cat-file <hash>       # オブジェクトの内容を表示
+pit hash-object <file>      # ファイルのハッシュを計算
+pit hash-object -w <file>   # ファイルをBlob Objectとして保存
+pit cat-file <hash>         # オブジェクトの内容を表示
 ```
 
 ### Phase 2: Basic Commands（基本コマンド）🛠️
@@ -87,8 +88,9 @@ pit cat-file <hash>       # オブジェクトの内容を表示
 
 - [ ] `pit branch` - ブランチ一覧・作成
 - [ ] `pit checkout` - ブランチ切り替え
-- [ ] HEAD参照の管理
-- [ ] refs/heads/の実装
+- [x] refs/heads/ の読み書き（`internal/refs`）
+- [x] HEAD が指すブランチの読み取りと更新（`internal/refs`）
+- [ ] HEAD を別のブランチに切り替える処理
 
 ### Phase 4: Diff & Merge（差分とマージ）🔀
 **目標**: 変更の可視化と統合
@@ -143,11 +145,14 @@ git clone https://github.com/nyasuto/pit.git
 cd pit
 go build -o pit cmd/pit/main.go
 
+# このターミナルで pit と打てるようにする
+export PATH="$PWD:$PATH"
+
 # 最初のコマンドを試す
-./pit init my-repo
+pit init my-repo
 cd my-repo
 echo "Hello, Pit!" > hello.txt
-../pit cat-file -p $(../pit hash-object -w hello.txt)
+pit cat-file -p $(pit hash-object -w hello.txt)
 ```
 
 ### 履歴を作る
@@ -156,11 +161,11 @@ echo "Hello, Pit!" > hello.txt
 
 ```bash
 # 最初のコミットには親がない
-C=$(pit commit-tree $(pit write-tree) -m "最初の記事")
+C=$(pit commit-tree $(pit write-tree) -m "最初のコミット")
 pit update-ref refs/heads/main $C
 
 # 2つ目からは -p で親を指定する
-C=$(pit commit-tree $(pit write-tree) -p main -m "速報: よろず商店が復旧")
+C=$(pit commit-tree $(pit write-tree) -p main -m "2つ目のコミット")
 pit update-ref refs/heads/main $C
 
 pit log                      # 履歴を表示
@@ -233,17 +238,3 @@ Git（ギット）の内部を掘り下げる「穴（Pit）」のように、�
 - **深い**: Gitの内部構造を深く理解
 - **掘る**: 表面的でなく、本質を掘り下げる
 - **学ぶ**: 知識の穴を埋める教育ツール
-
----
-
-**現在のステータス**: ✅ Phase 1 完了！Phase 2 進行中
-
-```go
-// 完成したコア機能
-✅ Blob:   NewBlob(data []byte) object
-✅ Tree:   NewTree(), AddEntry(), serialize()  
-✅ Commit: NewCommit(tree, message), SetAuthor()
-✅ 全テスト成功、Git仕様準拠、互換性確保
-```
-
-*Last Updated: 2026-12-28*

@@ -12,7 +12,7 @@ import (
 func Test_ParseTree_RoundTrip(t *testing.T) {
 	h := hash.Hash([]byte("x"))
 	tree := NewTree()
-	require.NoError(t, tree.AddEntry(TreeEntry{Name: "記事 1.md", Hash: h, Mode: ModeFile}))
+	require.NoError(t, tree.AddEntry(TreeEntry{Name: "空白 1.md", Hash: h, Mode: ModeFile}))
 	require.NoError(t, tree.AddEntry(TreeEntry{Name: "写真", Hash: h, Mode: ModeDir}))
 	obj := tree.Serialize()
 
