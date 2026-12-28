@@ -1,0 +1,155 @@
+// Package fsck は、保管した内容が壊れていないか、つながりが切れていないかを調べる。
+package fsck
+
+import (
+	"fmt"
+
+	"github.com/nyasuto/pit/internal/objects"
+	"github.com/nyasuto/pit/internal/refs"
+	"github.com/nyasuto/pit/pkg/hash"
+)
+
+// Problem は見つかった問題1件。
+type Problem struct {
+	Subject string // オブジェクトのハッシュ、参照の名前、またはファイルのパス
+	Reason  string
+}
+
+// link は、あるオブジェクトから別のオブジェクトへの参照。
+type link struct {
+	from hash.SHA1
+	to   hash.SHA1
+	want objects.ObjectType
+	desc string
+}
+
+type checker struct {
+	types    map[hash.SHA1]objects.ObjectType // 無事だったオブジェクトの種類
+	broken   map[hash.SHA1]bool               // あるけれど壊れているオブジェクト
+	links    []link
+	problems []Problem
+}
+
+// Check は全オブジェクトと全参照を調べる。
+// 問題は Problem として最後まで集め、error は調べられなかったときだけ返す。
+func Check() ([]Problem, error) {
+	hashes, unknown, err := objects.List()
+	if err != nil {
+		return nil, err
+	}
+	names, err := refs.List()
+	if err != nil {
+		return nil, err
+	}
+
+	c := &checker{
+		types:  make(map[hash.SHA1]objects.ObjectType, len(hashes)),
+		broken: make(map[hash.SHA1]bool),
+	}
+	for _, path := range unknown {
+		c.report(path, "not an object file")
+	}
+	for _, h := range hashes {
+		c.checkObject(h)
+	}
+	for _, l := range c.links {
+		if reason := c.target(l.to, l.want); reason != "" {
+			c.report(l.from.String(), fmt.Sprintf("%s: %s", l.desc, reason))
+		}
+	}
+	for _, name := range names {
+		c.checkRef(name)
+	}
+	c.checkHead()
+	return c.problems, nil
+}
+
+func (c *checker) report(subject, reason string) {
+	c.problems = append(c.problems, Problem{Subject: subject, Reason: reason})
+}
+
+func (c *checker) checkObject(h hash.SHA1) {
+	links, objType, err := inspect(h)
+	if err != nil {
+		c.broken[h] = true
+		c.report(h.String(), err.Error())
+		return
+	}
+	c.types[h] = objType
+	c.links = append(c.links, links...)
+}
+
+// inspect はオブジェクトの中身を確かめ、そこから指しているものを集める。
+func inspect(h hash.SHA1) ([]link, objects.ObjectType, error) {
+	obj, err := objects.ReadVerified(h)
+	if err != nil {
+		return nil, "", err
+	}
+
+	var links []link
+	switch obj.Type {
+	case objects.ObjectTypeBlob:
+	case objects.ObjectTypeTree:
+		tree, err := objects.ParseTree(obj.Content())
+		if err != nil {
+			return nil, "", err
+		}
+		for _, entry := range tree.Entries {
+			if entry.Mode == objects.ModeSubmodule {
+				continue // 別のリポジトリのコミットなので、ここにはない
+			}
+			links = append(links, link{h, entry.Hash, entry.Mode.ObjectType(), fmt.Sprintf("entry %q", entry.Name)})
+		}
+	case objects.ObjectTypeCommit:
+		commit, err := objects.ParseCommit(obj.Content())
+		if err != nil {
+			return nil, "", err
+		}
+		links = append(links, link{h, commit.Tree, objects.ObjectTypeTree, "tree"})
+		if commit.Parents != nil {
+			links = append(links, link{h, *commit.Parents, objects.ObjectTypeCommit, "parent"})
+		}
+	default:
+		return nil, "", fmt.Errorf("unknown object type %q", obj.Type)
+	}
+	return links, obj.Type, nil
+}
+
+// target は、指す先に問題があればその理由を返す。
+func (c *checker) target(h hash.SHA1, want objects.ObjectType) string {
+	if c.broken[h] {
+		return fmt.Sprintf("%s %s is broken", want, h)
+	}
+	got, ok := c.types[h]
+	if !ok {
+		return fmt.Sprintf("%s %s is missing", want, h)
+	}
+	if got != want {
+		return fmt.Sprintf("%s is a %s, not a %s", h, got, want)
+	}
+	return ""
+}
+
+func (c *checker) checkRef(name string) {
+	h, err := refs.Read(name)
+	if err != nil {
+		c.report(name, err.Error())
+		return
+	}
+	if reason := c.target(h, objects.ObjectTypeCommit); reason != "" {
+		c.report(name, reason)
+	}
+}
+
+// checkHead は HEAD を調べる。まだコミットのないブランチを指すのは正常。
+func (c *checker) checkHead() {
+	name, err := refs.Head()
+	if err != nil {
+		c.report("HEAD", err.Error())
+		return
+	}
+	// ブランチを指しているときは、参照の側ですでに調べている
+	if name == "HEAD" {
+		c.checkRef(name)
+	}
+}

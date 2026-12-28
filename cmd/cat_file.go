@@ -43,7 +43,11 @@ func (cmd *CatFileCmd) Run() error {
 	}
 
 	if cmd.Print {
-		_, err := os.Stdout.WriteString(obj.String())
+		content, err := obj.Format()
+		if err != nil {
+			return fmt.Errorf("failed to print object %q: %w", cmd.Hash, err)
+		}
+		_, err = os.Stdout.Write(content)
 		return err
 	}
 	if cmd.Type {

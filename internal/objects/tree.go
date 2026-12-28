@@ -2,8 +2,10 @@ package objects
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 
 	"github.com/nyasuto/pit/pkg/hash"
 )
@@ -102,4 +104,33 @@ func (t *Tree) Serialize() object {
 
 	return New(ObjectTypeTree, buf.Bytes())
 
+}
+
+// ParseTree は Serialize の逆で、ヘッダーを除いたtreeの中身を読み取る。
+func ParseTree(content []byte) (*Tree, error) {
+	tree := NewTree()
+	for len(content) > 0 {
+		// "モード 名前\0ハッシュ（20バイト）" の繰り返し
+		modeText, rest, ok := bytes.Cut(content, []byte(" "))
+		if !ok {
+			return nil, errors.New("invalid tree: no mode")
+		}
+		mode, err := strconv.ParseUint(string(modeText), 8, 32)
+		if err != nil {
+			return nil, fmt.Errorf("invalid tree: mode %q", modeText)
+		}
+		name, rest, ok := bytes.Cut(rest, []byte{0})
+		if !ok || len(rest) < len(hash.SHA1{}) {
+			return nil, errors.New("invalid tree: entry is cut off")
+		}
+		h, err := hash.FromBytes(rest[:len(hash.SHA1{})])
+		if err != nil {
+			return nil, err
+		}
+		if err := tree.AddEntry(TreeEntry{Name: string(name), Hash: h, Mode: ObjectMode(mode)}); err != nil {
+			return nil, fmt.Errorf("invalid tree: %w", err)
+		}
+		content = rest[len(hash.SHA1{}):]
+	}
+	return tree, nil
 }

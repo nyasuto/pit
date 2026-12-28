@@ -58,9 +58,9 @@ func path(name string) string {
 	return filepath.Join(pitDir, filepath.FromSlash(name))
 }
 
-// target は HEAD が指すブランチの名前を返す。
-// HEAD がコミットを直接指しているときは HEAD 自身を返す。
-func target() (string, error) {
+// Head は HEAD が指すブランチの名前を返す。
+// HEAD がコミットを直接指しているときは "HEAD" を返す。
+func Head() (string, error) {
 	data, err := os.ReadFile(path(head))
 	if err != nil {
 		return "", err
@@ -79,7 +79,7 @@ func target() (string, error) {
 func Read(name string) (hash.SHA1, error) {
 	if name == head {
 		var err error
-		if name, err = target(); err != nil {
+		if name, err = Head(); err != nil {
 			return hash.SHA1{}, err
 		}
 	} else if err := validate(name); err != nil {
@@ -105,11 +105,33 @@ func Read(name string) (hash.SHA1, error) {
 	return h, nil
 }
 
+// List は .pit/refs にある全参照の名前を返す。
+func List() ([]string, error) {
+	var names []string
+	root := path("refs")
+	err := filepath.WalkDir(root, func(p string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		// 書き込み中に落ちた残りは、参照として数えない
+		if entry.IsDir() || strings.HasPrefix(entry.Name(), atomicfile.TempPrefix) {
+			return nil
+		}
+		name, err := filepath.Rel(pitDir, p)
+		if err != nil {
+			return err
+		}
+		names = append(names, filepath.ToSlash(name))
+		return nil
+	})
+	return names, err
+}
+
 // Update は参照を h に向ける。HEAD を渡すと、HEAD が指すブランチを更新する。
 func Update(name string, h hash.SHA1) error {
 	if name == head {
 		var err error
-		if name, err = target(); err != nil {
+		if name, err = Head(); err != nil {
 			return err
 		}
 	} else if err := validate(name); err != nil {

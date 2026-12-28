@@ -59,10 +59,13 @@ func writeLog(w io.Writer, h hash.SHA1, maxCount int, format string) error {
 		if err != nil {
 			return err
 		}
+		text := formatCommit(h, commit, format)
 		if format == logFormatMedium && n > 0 {
-			fmt.Fprintln(w)
+			text = "\n" + text
 		}
-		writeCommit(w, h, commit, format)
+		if _, err := io.WriteString(w, text); err != nil {
+			return err
+		}
 		if commit.Parents == nil {
 			return nil
 		}
@@ -71,20 +74,19 @@ func writeLog(w io.Writer, h hash.SHA1, maxCount int, format string) error {
 	return nil
 }
 
-func writeCommit(w io.Writer, h hash.SHA1, commit *objects.Commit, format string) {
+func formatCommit(h hash.SHA1, commit *objects.Commit, format string) string {
 	switch format {
 	case logFormatOneline:
-		fmt.Fprintf(w, "%s %s\n", h.Short(7), commit.Subject())
+		return fmt.Sprintf("%s %s\n", h.Short(7), commit.Subject())
 	case logFormatTSV:
 		// 列がずれないように、題名のタブと復帰文字は空白にする
 		subject := strings.NewReplacer("\t", " ", "\r", " ").Replace(commit.Subject())
-		fmt.Fprintf(w, "%s\t%s\t%s\n", h, commit.Author.When.Format(time.RFC3339), subject)
+		return fmt.Sprintf("%s\t%s\t%s\n", h, commit.Author.When.Format(time.RFC3339), subject)
 	default:
-		fmt.Fprintf(w, "commit %s\n", h)
-		fmt.Fprintf(w, "Author: %s <%s>\n", commit.Author.Name, commit.Author.Email)
-		fmt.Fprintf(w, "Date:   %s\n\n", commit.Author.When.Format("Mon Jan 2 15:04:05 2006 -0700"))
-		for _, line := range strings.Split(strings.TrimRight(commit.Message, "\n"), "\n") {
-			fmt.Fprintln(w, "    "+line)
-		}
+		message := strings.TrimRight(commit.Message, "\n")
+		return fmt.Sprintf("commit %s\nAuthor: %s <%s>\nDate:   %s\n\n    %s\n",
+			h, commit.Author.Name, commit.Author.Email,
+			commit.Author.When.Format("Mon Jan 2 15:04:05 2006 -0700"),
+			strings.ReplaceAll(message, "\n", "\n    "))
 	}
 }

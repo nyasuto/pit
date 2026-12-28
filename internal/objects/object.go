@@ -3,13 +3,13 @@ package objects
 import (
 	"bytes"
 	"compress/zlib"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/nyasuto/pit/internal/atomicfile"
@@ -34,6 +34,18 @@ const (
 	ModeDir        ObjectMode = 0040000 // ディレクトリ
 	ModeSubmodule  ObjectMode = 0160000 // サブモジュール
 )
+
+// ObjectType は、このモードの項目が指すオブジェクトの種類を返す。
+func (m ObjectMode) ObjectType() ObjectType {
+	switch m {
+	case ModeDir:
+		return ObjectTypeTree
+	case ModeSubmodule:
+		return ObjectTypeCommit
+	default:
+		return ObjectTypeBlob
+	}
+}
 
 const gitObjectsDir = ".pit/objects"
 
@@ -63,61 +75,24 @@ func (o *object) Content() []byte {
 	return o.Data[bytes.IndexByte(o.Data, 0)+1:]
 }
 
-func (o *object) String() string {
-	if o.Type == ObjectTypeTree {
-		// treeはハッシュがバイナリなので、人間が読める形式に変換
-		return formatTreeContent(o.Data)
+// Format は cat-file -p で表示する内容を返す。
+func (o *object) Format() ([]byte, error) {
+	if o.Type != ObjectTypeTree {
+		// blobとcommitは保存した中身をそのまま返す
+		return o.Content(), nil
 	}
-	// blobとcommitは保存した中身をそのまま返す
-	return string(o.Content())
+	// treeはハッシュがバイナリなので、人間が読める形式に変換
+	tree, err := ParseTree(o.Content())
+	if err != nil {
+		return nil, err
+	}
+	var buf bytes.Buffer
+	for _, entry := range tree.Entries {
+		fmt.Fprintf(&buf, "%o %s %s\t%s\n", entry.Mode, entry.Mode.ObjectType(), entry.Hash, entry.Name)
+	}
+	return buf.Bytes(), nil
 }
 
-func formatTreeContent(data []byte) string {
-	// ヘッダーをスキップ
-	headerEnd := bytes.IndexByte(data, 0)
-	if headerEnd < 0 {
-		return "invalid tree object"
-	}
-
-	content := data[headerEnd+1:]
-	var result strings.Builder
-
-	for len(content) > 0 {
-		// モードを読み取り
-		spaceIdx := bytes.IndexByte(content, ' ')
-		if spaceIdx < 0 {
-			break
-		}
-		mode := string(content[:spaceIdx])
-		content = content[spaceIdx+1:]
-
-		// ファイル名を読み取り
-		nullIdx := bytes.IndexByte(content, 0)
-		if nullIdx < 0 {
-			break
-		}
-		name := string(content[:nullIdx])
-		content = content[nullIdx+1:]
-
-		// ハッシュを読み取り（20バイト）
-		if len(content) < 20 {
-			break
-		}
-		hash := hex.EncodeToString(content[:20])
-		content = content[20:]
-
-		// Git形式で出力
-		objType := "blob"
-		if mode == "40000" {
-			objType = "tree"
-		}
-
-		result.WriteString(fmt.Sprintf("%s %s %s\t%s\n",
-			mode, objType, hash, name))
-	}
-
-	return result.String()
-}
 func ReadFromHash(hashString string) (obj object, err error) {
 	h, err := hash.Parse(hashString)
 	if err != nil {
@@ -134,7 +109,7 @@ func ReadVerified(h hash.SHA1) (object, error) {
 		return object{}, fmt.Errorf("object %s does not exist", h)
 	}
 	if err != nil {
-		return object{}, fmt.Errorf("object %s is broken: %w", h, err)
+		return object{}, fmt.Errorf("object %s cannot be read: %w", h, err)
 	}
 	if obj.Hash != h {
 		return object{}, fmt.Errorf("object %s is broken: content hashes to %s", h, obj.Hash)
@@ -199,11 +174,12 @@ func Read(path string) (object, error) {
 	size := len(data)
 
 	// サイズをヘッダーから取得
-	sizeInHeader := 0
-	fmt.Sscanf(string(parts[1]), "%d", &sizeInHeader)
-
+	sizeInHeader, err := strconv.Atoi(string(parts[1]))
+	if err != nil {
+		return object{}, fmt.Errorf("invalid object header: %s", header)
+	}
 	if size != sizeInHeader {
-		return object{}, fmt.Errorf("object size mismatch: expected %d, got %d", size, len(data))
+		return object{}, fmt.Errorf("object size mismatch: expected %d, got %d", sizeInHeader, size)
 	}
 	h := hash.Hash(inflated)
 	return object{
@@ -246,4 +222,38 @@ func Write(o object) (name string, err error) {
 	}
 
 	return path, nil
+}
+
+// List は保存されている全オブジェクトのハッシュを、小さい順に返す。
+// unknown には、オブジェクトの名前になっていないファイルのパスが入る。
+func List() (hashes []hash.SHA1, unknown []string, err error) {
+	dirs, err := os.ReadDir(gitObjectsDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, dir := range dirs {
+		dirPath := filepath.Join(gitObjectsDir, dir.Name())
+		if !dir.IsDir() || len(dir.Name()) != 2 {
+			unknown = append(unknown, dirPath)
+			continue
+		}
+		files, err := os.ReadDir(dirPath)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, file := range files {
+			if strings.HasPrefix(file.Name(), atomicfile.TempPrefix) {
+				continue // 書き込み中に落ちた残り
+			}
+			name := dir.Name() + file.Name()
+			h, err := hash.Parse(name)
+			// 大文字の名前は、読み取るときのパスと合わないので使えない
+			if err != nil || h.String() != name {
+				unknown = append(unknown, filepath.Join(dirPath, file.Name()))
+				continue
+			}
+			hashes = append(hashes, h)
+		}
+	}
+	return hashes, unknown, nil
 }
