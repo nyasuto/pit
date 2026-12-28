@@ -29,7 +29,7 @@ func twoCommitRepo(t *testing.T) (r *repo, first, second string) {
 func Test_Log(t *testing.T) {
 	r, first, second := twoCommitRepo(t)
 
-	rows := strings.Split(r.ok("log", "--format=tsv"), "\n")
+	rows := strings.Split(r.ok("log", "--format=%H%x09%aI%x09%s"), "\n")
 	require.Len(t, rows, 2)
 	for i, want := range []struct{ hash, subject string }{
 		{second, "2つ目のコミット"},
@@ -42,17 +42,11 @@ func Test_Log(t *testing.T) {
 		assert.Equal(t, want.subject, columns[2])
 	}
 
-	assert.Equal(t, rows[0], r.ok("log", "--format=tsv", "-n", "1"))
-	assert.Equal(t, strings.Join(rows, "\n"), r.ok("log", "--format=tsv", "-n", "20"))
-	assert.Equal(t, rows[1], r.ok("log", "--format=tsv", first[:7]))
+	assert.Equal(t, rows[0], r.ok("log", "--format=%H%x09%aI%x09%s", "-n", "1"))
+	assert.Equal(t, strings.Join(rows, "\n"), r.ok("log", "--format=%H%x09%aI%x09%s", "-n", "20"))
+	assert.Equal(t, rows[1], r.ok("log", "--format=%H%x09%aI%x09%s", first[:7]))
 	assert.Equal(t, second[:7]+" 2つ目のコミット", r.ok("log", "--oneline", "-n1"))
 	assert.Empty(t, r.ok("log", "-n", "0"))
-}
-
-func Test_Log_SubjectWithTabStaysOneColumn(t *testing.T) {
-	r, _, _ := twoCommitRepo(t)
-	r.ok("update-ref", "HEAD", r.ok("commit-tree", r.ok("write-tree"), "-m", "a\tb"))
-	assert.Len(t, strings.Split(r.ok("log", "--format=tsv", "-n", "1"), "\t"), 3)
 }
 
 func Test_History_MatchesGit(t *testing.T) {
@@ -131,7 +125,7 @@ func Test_Log_StopsAtTamperedCommit(t *testing.T) {
 	require.NoError(t, os.Remove(r.objectPath(first)))
 	require.NoError(t, os.WriteFile(r.objectPath(first), data, 0o444))
 
-	res := r.run("log", "--format=tsv")
+	res := r.run("log", "--format=%H%x09%aI%x09%s")
 	assert.NotEqual(t, 0, res.code)
 	assert.Contains(t, res.stdout, second)
 	assert.NotContains(t, res.stdout, "書き換え")

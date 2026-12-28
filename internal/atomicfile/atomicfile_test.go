@@ -30,6 +30,19 @@ func Test_Write(t *testing.T) {
 	assert.Equal(t, want.Mode(), info.Mode())
 }
 
+// 上書きだと、途中で落ちたときに元の内容が壊れる。
+func Test_Write_DoesNotTouchOldFile(t *testing.T) {
+	dir := t.TempDir()
+	path, old := filepath.Join(dir, "file"), filepath.Join(dir, "old")
+	require.NoError(t, Write(path, []byte("old"), 0o666))
+	require.NoError(t, os.Link(path, old))
+	require.NoError(t, Write(path, []byte("new"), 0o666))
+
+	got, err := os.ReadFile(old)
+	require.NoError(t, err)
+	assert.Equal(t, "old", string(got))
+}
+
 func Test_Write_FailureLeavesNoTempFile(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "target")

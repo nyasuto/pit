@@ -39,6 +39,8 @@ type checker struct {
 // 問題は Problem として最後まで集め、error は調べられないものがあったときだけ返す。
 // packfile があるときは、それ以外を調べた結果と objects.ErrPackUnsupported の両方を返す。
 func Check(r *repo.Repo) ([]Problem, error) {
+	// ほかのコマンドが保存している最中でも調べられる。一覧を読んだあとに増えたものは、
+	// 何かがそれを指していると分かったところで読む（target を参照）。
 	hashes, unknown, listErr := r.Objects.List()
 	packed := errors.Is(listErr, objects.ErrPackUnsupported)
 	if listErr != nil && !packed {
@@ -64,15 +66,19 @@ func Check(r *repo.Repo) ([]Problem, error) {
 	for _, h := range hashes {
 		c.checkObject(h)
 	}
-	for _, l := range c.links {
-		if reason := c.target(l.to, l.want); reason != "" {
-			c.report(l.from.String(), fmt.Sprintf("%s: %s", l.desc, reason))
-		}
-	}
 	for _, name := range names {
 		c.checkRef(name)
 	}
 	c.checkHead()
+	// links をたどるのは必ず最後にする。target を呼ぶ検査（上の参照の検査など）は、
+	// 新しく見つけたオブジェクトの続きを links に足すので、後に回すとその先を見逃す。
+	// ここでも増えるので、range は使わない。
+	for i := 0; i < len(c.links); i++ {
+		l := c.links[i]
+		if reason := c.target(l.to, l.want); reason != "" {
+			c.report(l.from.String(), fmt.Sprintf("%s: %s", l.desc, reason))
+		}
+	}
 	return c.problems, listErr
 }
 
@@ -83,8 +89,10 @@ func (c *checker) report(subject, reason string) {
 func (c *checker) checkObject(h hash.SHA1) {
 	links, objType, err := inspect(c.repo.Objects, h)
 	if err != nil {
-		c.broken[h] = true
 		c.report(h.String(), err.Error())
+	}
+	if objType == "" {
+		c.broken[h] = true
 		return
 	}
 	c.types[h] = objType
@@ -92,6 +100,7 @@ func (c *checker) checkObject(h hash.SHA1) {
 }
 
 // inspect はオブジェクトの中身を確かめ、そこから指しているものを集める。
+// 読めなければ、種類は空になる。問題はあっても読めるときは、エラーと一緒に種類と links も返す。
 func inspect(store *objects.Store, h hash.SHA1) ([]link, objects.ObjectType, error) {
 	obj, err := store.ReadVerified(h)
 	if err != nil {
@@ -107,7 +116,7 @@ func inspect(store *objects.Store, h hash.SHA1) ([]link, objects.ObjectType, err
 			return nil, "", err
 		}
 		for _, entry := range tree.Entries {
-			if entry.Mode == objects.ModeSubmodule {
+			if entry.Mode.Canonical() == objects.ModeSubmodule {
 				continue // 別のリポジトリのコミットなので、ここにはない
 			}
 			links = append(links, link{h, entry.Hash, entry.Mode.ObjectType(), fmt.Sprintf("entry %q", entry.Name)})
@@ -121,6 +130,7 @@ func inspect(store *objects.Store, h hash.SHA1) ([]link, objects.ObjectType, err
 		for _, parent := range commit.Parents {
 			links = append(links, link{h, parent, objects.ObjectTypeCommit, "parent"})
 		}
+		return links, obj.Type, commit.ValidateTimeZones()
 	case objects.ObjectTypeTag:
 		target, targetType, err := objects.ParseTagTarget(obj.Content())
 		if err != nil {
@@ -128,7 +138,8 @@ func inspect(store *objects.Store, h hash.SHA1) ([]link, objects.ObjectType, err
 		}
 		links = append(links, link{h, target, targetType, "object"})
 	default:
-		return nil, "", fmt.Errorf("unknown object type %q", obj.Type)
+		// 知らない種類は読み取るところで断るので、種類を足したときにここへ来る
+		return nil, "", fmt.Errorf("object type %q cannot be checked", obj.Type)
 	}
 	return links, obj.Type, nil
 }
@@ -139,7 +150,11 @@ const branchPrefix = "refs/heads/"
 const anyType objects.ObjectType = "object"
 
 // target は、指す先に問題があればその理由を返す。
+// 指す先が一覧になくても、いまあるなら、そこで読んで links に続きを足す。
 func (c *checker) target(h hash.SHA1, want objects.ObjectType) string {
+	if _, ok := c.types[h]; !ok && !c.broken[h] && c.repo.Objects.Has(h) {
+		c.checkObject(h)
+	}
 	if c.broken[h] {
 		return fmt.Sprintf("%s %s is broken", want, h)
 	}

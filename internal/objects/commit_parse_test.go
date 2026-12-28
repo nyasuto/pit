@@ -33,7 +33,7 @@ func Test_ParseCommit(t *testing.T) {
 	assert.Equal(t, commit.Message, got.Message)
 	assert.Equal(t, commit.Author.Name, got.Author.Name)
 	assert.Equal(t, commit.Author.Email, got.Author.Email)
-	assert.Equal(t, "2026-12-28T12:17:29+09:00", got.Author.When.Format(time.RFC3339))
+	assert.Equal(t, "2026-12-28T12:17:29+09:00", got.Author.ISODate())
 }
 
 // 読んで書き直したときに、知らない情報が黙って消えないことを確かめる。
@@ -81,6 +81,10 @@ func Test_ParseCommit_Errors(t *testing.T) {
 		content string
 	}{
 		{"空", ""},
+		{"時差に符号がない", tree + "author A <a@x> 1 0900\n" + commit + "\nm\n"},
+		{"時差が数でない", tree + "author A <a@x> 1 abc\n" + commit + "\nm\n"},
+		{"時差の後ろに文字がある", tree + "author A <a@x> 1 +0900x\n" + commit + "\nm\n"},
+		{"時差が長すぎる", tree + "author A <a@x> 1 +123456789\n" + commit + "\nm\n"},
 		{"ヘッダーの途中で切れている", tree + author + strings.TrimSuffix(commit, "\n")},
 		{"treeがない", author + commit + "\nm\n"},
 		{"treeのハッシュが短い", "tree 4b825d\n" + author + commit + "\nm\n"},
@@ -115,6 +119,11 @@ func Test_CommitValidate(t *testing.T) {
 		{"treeがない", func(c *Commit) { c.Tree = hash.SHA1{} }},
 		{"名前が空", func(c *Commit) { c.Author.Name = " " }},
 		{"メールが空", func(c *Commit) { c.Author.Email = "" }},
+		{"時差がない", func(c *Commit) { c.Author.TimeZone = "" }},
+		{"committerの時差が数字4桁でない", func(c *Commit) { c.Committer.TimeZone = "+9" }},
+		{"名前に山括弧", func(c *Commit) { c.Author.Name = "A <B" }},
+		{"名前にNUL", func(c *Commit) { c.Author.Name = "A\x00B" }},
+		{"committerの名前に改行", func(c *Commit) { c.Committer.Name = "A\nB" }},
 		{"名前に改行", func(c *Commit) { c.Author.Name = "A\nB" }},
 		{"committerに改行", func(c *Commit) { c.Committer.Name = "A\nB" }},
 		{"メールに山括弧", func(c *Commit) { c.Author.Email = "a>b" }},

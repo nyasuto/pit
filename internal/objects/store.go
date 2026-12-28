@@ -1,6 +1,7 @@
 package objects
 
 import (
+	"bufio"
 	"bytes"
 	"compress/zlib"
 	"errors"
@@ -143,11 +144,7 @@ func (s *Store) intact(h hash.SHA1) (bool, error) {
 	}
 	defer func() { _ = f.Close() }()
 
-	zr, err := zlib.NewReader(f)
-	if err != nil {
-		return false, nil
-	}
-	got, err := hash.SumReader(zr)
+	_, got, err := inflate(f, io.Discard)
 	return err == nil && got == h, nil
 }
 
@@ -171,6 +168,13 @@ func (s *Store) checkPacks() error {
 		}
 	}
 	return nil
+}
+
+// Has は、h のオブジェクトが1つのファイルとしてあるかを返す。中身は確かめない。
+// packfile の中は見ない。権限などで確かめられないときも false になる。
+func (s *Store) Has(h hash.SHA1) bool {
+	_, err := os.Stat(s.path(h))
+	return err == nil
 }
 
 // List は、1つずつのファイルで保存されている全オブジェクトのハッシュを、小さい順に返す。
@@ -213,47 +217,69 @@ func (s *Store) List() (hashes []hash.SHA1, unknown []string, err error) {
 }
 
 func readFile(path string) (object, error) {
-	raw, err := os.ReadFile(path)
+	f, err := os.Open(path)
 	if err != nil {
 		return object{}, err
 	}
-	zr, err := zlib.NewReader(bytes.NewReader(raw))
-	if err != nil {
-		return object{}, err
-	}
-	defer zr.Close()
+	defer func() { _ = f.Close() }()
 
-	inflated, err := io.ReadAll(zr)
+	var data bytes.Buffer
+	t, h, err := inflate(f, &data)
 	if err != nil {
 		return object{}, err
 	}
-	// 先頭のヘッダーを解析
-	headerEnd := bytes.IndexByte(inflated, 0)
-	if headerEnd < 0 {
-		return object{}, fmt.Errorf("invalid object data: no header found")
-	}
-	header := inflated[:headerEnd]
-	data := inflated[headerEnd+1:]
-	// ヘッダーからタイプとサイズを取得
-	parts := bytes.SplitN(header, []byte(" "), 2)
-	if len(parts) != 2 {
-		return object{}, fmt.Errorf("invalid object header: %s", header)
-	}
-	t := ObjectType(parts[0])
-	size := len(data)
+	return object{Type: t, Hash: h, Data: data.Bytes()}, nil
+}
 
-	// サイズをヘッダーから取得
-	sizeInHeader, err := strconv.Atoi(string(parts[1]))
+// maxHeader はヘッダー（"種類 長さ"）の長さの上限。git が使う種類と長さなら、これに収まる。
+const maxHeader = 64
+
+// inflate は、保存された形の r を展開して w に書き、種類と内容のハッシュを返す。
+// git が壊れていると見なすものは、読むときも保存するときも同じ判断になるように、ここで断る。
+func inflate(r io.Reader, w io.Writer) (ObjectType, hash.SHA1, error) {
+	src := bufio.NewReader(r)
+	zr, err := zlib.NewReader(src)
 	if err != nil {
-		return object{}, fmt.Errorf("invalid object header: %s", header)
+		return "", hash.SHA1{}, err
 	}
-	if size != sizeInHeader {
-		return object{}, fmt.Errorf("object size mismatch: expected %d, got %d", sizeInHeader, size)
+	hasher := hash.New()
+	w = io.MultiWriter(hasher, w)
+
+	content := bufio.NewReaderSize(zr, maxHeader)
+	header, err := content.ReadSlice(0)
+	if errors.Is(err, io.EOF) || errors.Is(err, bufio.ErrBufferFull) {
+		return "", hash.SHA1{}, errors.New("invalid object: no header")
 	}
-	h := hash.Hash(inflated)
-	return object{
-		Type: t,
-		Hash: h,
-		Data: inflated,
-	}, nil
+	if err != nil {
+		return "", hash.SHA1{}, err
+	}
+	typeName, sizeText, _ := strings.Cut(string(header[:len(header)-1]), " ")
+	size, err := strconv.ParseInt(sizeText, 10, 62) // 下で1を足すので、int64 より1ビット小さくする
+	if err != nil || size < 0 || strconv.FormatInt(size, 10) != sizeText {
+		return "", hash.SHA1{}, fmt.Errorf("invalid object: header %q", header)
+	}
+	objType := ObjectType(typeName)
+	if !objType.known() {
+		return "", hash.SHA1{}, fmt.Errorf("unknown object type %q", typeName)
+	}
+	if _, err := w.Write(header); err != nil {
+		return "", hash.SHA1{}, err
+	}
+
+	// 書かれた長さより1バイトだけ多く読もうとして、ちょうどで終わることを確かめる。
+	// 全部は展開しない。小さなファイルが、展開すると巨大になることがあるため。
+	n, err := io.CopyN(w, content, size+1)
+	if err == nil {
+		return "", hash.SHA1{}, fmt.Errorf("invalid object: longer than %d bytes", size)
+	}
+	if !errors.Is(err, io.EOF) {
+		return "", hash.SHA1{}, err
+	}
+	if n != size {
+		return "", hash.SHA1{}, fmt.Errorf("invalid object: %d bytes, not %d", n, size)
+	}
+	if _, err := src.ReadByte(); !errors.Is(err, io.EOF) {
+		return "", hash.SHA1{}, errors.New("invalid object: garbage at the end")
+	}
+	return objType, hasher.Sum(), nil
 }

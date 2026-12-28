@@ -4,9 +4,8 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"strconv"
+	"iter"
 	"strings"
-	"time"
 
 	"github.com/nyasuto/pit/pkg/hash"
 )
@@ -25,28 +24,6 @@ type Commit struct {
 	// 内容を変えて書き直すと gpgsig は合わなくなるので、使う側で除くこと。
 	Extra   string
 	Message string // コミットメッセージ
-}
-
-type Person struct {
-	Name     string    // 名前
-	Email    string    // メールアドレス
-	When     time.Time // 日時
-	TimeZone string    // タイムゾーン（例: "+0900"）
-}
-
-// NewPerson は、日時を今にした Person を返す。
-func NewPerson(name, email string) Person {
-	now := time.Now()
-	return Person{
-		Name:     name,
-		Email:    email,
-		When:     now,
-		TimeZone: now.Format("-0700"), // Git形式のタイムゾーン (+0900, -0800等)
-	}
-}
-
-func (p Person) String() string {
-	return fmt.Sprintf("%s <%s> %d %s", p.Name, p.Email, p.When.Unix(), p.TimeZone)
 }
 
 // NewCommit は、author が自分で作ったコミットを返す。
@@ -104,34 +81,59 @@ func (c *Commit) Validate() error {
 	return nil
 }
 
-func (p Person) validate() error {
-	if strings.TrimSpace(p.Name) == "" {
-		return errors.New("name is empty")
+// ValidateTimeZones は、author と committer の時差が git fsck の認める形かを調べる。
+// ほかの桁数の時差も log では表示するので、ParseCommit ではエラーにしない。
+func (c *Commit) ValidateTimeZones() error {
+	if err := c.Author.validateTimeZone(); err != nil {
+		return fmt.Errorf("author %w", err)
 	}
-	if strings.TrimSpace(p.Email) == "" {
-		return errors.New("email is empty")
-	}
-	// 改行や山括弧があると、author行の区切りが分からなくなる
-	if strings.ContainsAny(p.Name+p.Email, "<>\n\x00") {
-		return errors.New("must not contain '<', '>', newline or NUL")
+	if err := c.Committer.validateTimeZone(); err != nil {
+		return fmt.Errorf("committer %w", err)
 	}
 	return nil
 }
 
-// Subject はメッセージの最初の段落を1行にして返す。
+// Subject は、メッセージの最初の段落を1行にして返す。git log の %s と同じ。
 func (c *Commit) Subject() string {
-	var lines []string
-	for _, line := range strings.Split(c.Message, "\n") {
-		line = strings.TrimSpace(line)
+	var b strings.Builder
+	for line := range c.MessageLines() {
 		if line == "" {
-			if len(lines) > 0 {
-				break
-			}
-			continue
+			break
 		}
-		lines = append(lines, line)
+		if b.Len() > 0 {
+			b.WriteByte(' ')
+		}
+		b.WriteString(line)
 	}
-	return strings.Join(lines, " ")
+	return b.String()
+}
+
+// MessageLines は、git log と同じ形に整えたメッセージを、1行ずつ渡す。
+// 各行の終わりの空白と、前後の空行を除き、NUL があればそこで終わる。全角の空白は除かない。
+// encoding ヘッダーがあっても、git と違って UTF-8 には変換しない。
+// 改行だけの巨大なメッセージでもメモリを使わないように、スライスにはしない。
+func (c *Commit) MessageLines() iter.Seq[string] {
+	return func(yield func(string) bool) {
+		message, _, _ := strings.Cut(c.Message, "\x00")
+		started := false
+		blanks := 0 // まだ渡していない空行。後ろに行が続くときだけ渡す
+		for line := range strings.SplitSeq(message, "\n") {
+			line = strings.TrimRight(line, " \t\r")
+			if line == "" {
+				blanks++
+				continue
+			}
+			for ; blanks > 0; blanks-- {
+				if started && !yield("") {
+					return
+				}
+			}
+			started = true
+			if !yield(line) {
+				return
+			}
+		}
+	}
 }
 
 // cutHeader は、コミットや注釈付きタグの中身を、ヘッダーの行とメッセージに分ける。
@@ -197,34 +199,4 @@ func ParseCommit(content []byte) (*Commit, error) {
 	}
 	commit.Extra = rest
 	return commit, nil
-}
-
-// parsePerson は "名前 <メール> 秒 +0900" を読み取る。
-func parsePerson(s string) (Person, error) {
-	name, rest, ok := strings.Cut(s, "<")
-	if !ok {
-		return Person{}, fmt.Errorf("no email in %q", s)
-	}
-	email, when, ok := strings.Cut(rest, "> ")
-	if !ok {
-		return Person{}, fmt.Errorf("no date in %q", s)
-	}
-	seconds, zone, ok := strings.Cut(when, " ")
-	if !ok {
-		return Person{}, fmt.Errorf("no time zone in %q", s)
-	}
-	unix, err := strconv.ParseInt(seconds, 10, 64)
-	if err != nil {
-		return Person{}, fmt.Errorf("invalid date in %q", s)
-	}
-	offset, err := time.Parse("-0700", zone)
-	if err != nil {
-		return Person{}, fmt.Errorf("invalid time zone in %q", s)
-	}
-	return Person{
-		Name:     strings.TrimSuffix(name, " "),
-		Email:    email,
-		When:     time.Unix(unix, 0).In(offset.Location()),
-		TimeZone: zone,
-	}, nil
 }

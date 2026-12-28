@@ -3,6 +3,7 @@ package refs
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/nyasuto/pit/internal/objects"
@@ -62,6 +63,8 @@ func Test_Update_RejectsInvalidNames(t *testing.T) {
 		"", "main", "refs", "refs/", "config", "../outside", "refs/../config", "refs/heads/../../HEAD",
 		"refs/heads/", "refs//heads", "refs/heads/.hidden", "refs/heads/a.lock", "refs/heads/a b",
 		"refs/heads/a\nb", "refs/heads/a..b", "/refs/heads/a", "refs/heads/a.",
+		"heads/main", "refs/heads/a@{0}", "refs/heads/a~1", "refs/heads/a^", "refs/heads/a:b", "refs/heads/a?",
+		"refs/heads/*", "refs/heads/[a]", `refs/heads/a\b`, "refs/heads/a\x7f", "refs/heads//a", "refs/heads/a/",
 	}
 	for _, name := range names {
 		assert.Error(t, s.Update(name, first), "%q", name)
@@ -102,6 +105,51 @@ func Test_Resolve(t *testing.T) {
 		_, err := s.Resolve(rev)
 		assert.Error(t, err, "%q", rev)
 	}
+}
+
+// 同じ名前がいくつかの意味を持つときの優先順は、git と同じにする。
+func Test_Resolve_Precedence(t *testing.T) {
+	s, first, second := setup(t)
+	require.NoError(t, s.Update("refs/heads/same", first))
+	require.NoError(t, s.Update("refs/tags/same", second))
+	require.NoError(t, s.Update("refs/tags/heads/same", second))
+	require.NoError(t, s.Update("refs/tags/refs/heads/same", second))
+	require.NoError(t, s.Update("refs/refs/heads/same", second))
+	require.NoError(t, s.Update("refs/HEAD", second))
+	require.NoError(t, s.Update("refs/heads/main", first))
+	require.NoError(t, s.Update("refs/heads/HEAD", second))
+	require.NoError(t, s.Update("refs/heads/"+first.Short(7), second))
+	require.NoError(t, s.Update("refs/heads/"+first.String(), second))
+
+	for rev, want := range map[string]hash.SHA1{
+		"same":                           second, // ブランチよりタグ
+		"heads/same":                     first,  // refs/ を補うのが、refs/tags/ を補うより先
+		"refs/heads/same":                first,  // そのままの名前が最初
+		"HEAD":                           first,
+		first.Short(7):                   second, // 短縮ハッシュより参照
+		first.String():                   first,  // 参照より完全なハッシュ
+		strings.ToUpper(first.Short(8)):  first,
+		strings.ToUpper(first.String()):  first,
+		strings.ToUpper(second.Short(4)): second,
+	} {
+		got, err := s.Resolve(rev)
+		if assert.NoError(t, err, rev) {
+			assert.Equal(t, want, got, rev)
+		}
+	}
+}
+
+// 上書きだと、途中で落ちたときに半分だけの参照が残る。
+func Test_Update_ReplacesTheFile(t *testing.T) {
+	s, first, second := setup(t)
+	require.NoError(t, s.Update("refs/heads/main", first))
+	old := filepath.Join(t.TempDir(), "old")
+	require.NoError(t, os.Link(s.path("refs/heads/main"), old))
+
+	require.NoError(t, s.Update("refs/heads/main", second))
+	data, err := os.ReadFile(old)
+	require.NoError(t, err)
+	assert.Equal(t, first.String()+"\n", string(data), "元のファイルには書き込まない")
 }
 
 func Test_Resolve_AmbiguousShortHash(t *testing.T) {

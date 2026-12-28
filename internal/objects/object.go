@@ -37,9 +37,27 @@ const (
 	ModeSubmodule  ObjectMode = 0160000 // サブモジュール
 )
 
+// Canonical は、古い git などが作った 0100664 のようなモードを、git と同じ規則で
+// 上の5つのどれかに直す。書き戻すときは、ハッシュが変わらないように元のモードを使うこと。
+func (m ObjectMode) Canonical() ObjectMode {
+	switch m & 0170000 { // ファイルの種類を表す部分
+	case ModeFile & 0170000:
+		if m&0100 != 0 {
+			return ModeExecutable
+		}
+		return ModeFile
+	case ModeSymlink:
+		return ModeSymlink
+	case ModeDir:
+		return ModeDir
+	default:
+		return ModeSubmodule
+	}
+}
+
 // ObjectType は、このモードの項目が指すオブジェクトの種類を返す。
 func (m ObjectMode) ObjectType() ObjectType {
-	switch m {
+	switch m.Canonical() {
 	case ModeDir:
 		return ObjectTypeTree
 	case ModeSubmodule:
@@ -88,7 +106,7 @@ func (o *object) Format() ([]byte, error) {
 	}
 	var buf bytes.Buffer
 	for _, entry := range tree.Entries {
-		fmt.Fprintf(&buf, "%o %s %s\t%s\n", entry.Mode, entry.Mode.ObjectType(), entry.Hash, entry.Name)
+		fmt.Fprintf(&buf, "%06o %s %s\t%s\n", entry.Mode.Canonical(), entry.Mode.ObjectType(), entry.Hash, quotePath(entry.Name))
 	}
 	return buf.Bytes(), nil
 }

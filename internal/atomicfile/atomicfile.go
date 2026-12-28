@@ -16,6 +16,8 @@ const TempPrefix = ".tmp-"
 
 // Write は一時ファイルに書いてディスクに届けてから、path に名前を変える。
 // path には、古い内容か新しい内容のどちらかが必ず丸ごと入っている。
+// 電源が落ちても残るように、内容、名前の順に同期する。この順番はテストでは確かめられない
+// （強制終了のテストでは、同期しなくても OS が書き終える）ので、変えるときは注意すること。
 // 権限は os.WriteFile と同じく、perm から umask を除いたものになる。
 func Write(path string, data []byte, perm fs.FileMode) (err error) {
 	dir := filepath.Dir(path)
